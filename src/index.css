@@ -1,0 +1,158 @@
+@import "tailwindcss";
+
+/* Fintelis brand: blue, red, white and restrained yellow. */
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --color-brand-dark: #f5f7fb;
+  --color-brand-light: #111827;
+  --color-brand-slate: #ffffff;
+  --color-brand-raised: #ffffff;
+  --color-brand-field: #ffffff;
+  /* Legacy emerald/gold utility names are retained for compatibility,
+     but their actual colours are blue/yellow. */
+  --color-brand-emerald: #1746e0;
+  --color-brand-gold: #e0ad00;
+  --color-brand-crimson: #d92736;
+  --color-brand-sky: #1769aa;
+  --color-white: #ffffff;
+}
+
+:root {
+  color-scheme: light;
+  --surface-bg: rgb(255 255 255 / 0.82);
+  --surface-border: rgb(17 24 39 / 0.09);
+  --surface-shadow: 0 1px 2px rgb(17 24 39 / 0.04), 0 12px 36px rgb(17 24 39 / 0.035);
+  --glass-bg: rgb(245 247 251 / 0.88);
+  --vignette: rgb(245 247 251 / 0.88);
+  --grid-line: rgb(17 24 39 / 0.045);
+  --auth-shadow: 0 24px 70px rgb(17 24 39 / 0.12);
+  --t25: rgb(17 24 39 / 0.625);
+  --t30: rgb(17 24 39 / 0.65);
+  --t35: rgb(17 24 39 / 0.675);
+  --t40: rgb(17 24 39 / 0.7);
+  --t45: rgb(17 24 39 / 0.725);
+  --t50: rgb(17 24 39 / 0.75);
+  --t55: rgb(17 24 39 / 0.775);
+  --t60: rgb(17 24 39 / 0.8);
+  --t65: rgb(17 24 39 / 0.825);
+  --t70: rgb(17 24 39 / 0.85);
+  --t80: rgb(17 24 39 / 0.9);
+  --em70: #1746e0;
+  --b5: rgb(17 24 39 / 0.09);
+  --b6: rgb(17 24 39 / 0.1);
+  --b7: rgb(17 24 39 / 0.11);
+  --b10: rgb(17 24 39 / 0.15);
+  --b15: rgb(17 24 39 / 0.2);
+  --b20: rgb(17 24 39 / 0.26);
+}
+
+:root.dark {
+  color-scheme: dark;
+  --color-brand-dark: #050a0f;
+  --color-brand-light: #f8fafc;
+  --color-brand-slate: #111a24;
+  --color-brand-raised: #0a1118;
+  --color-brand-field: #0d1620;
+  --color-brand-emerald: #4f7cff;
+  --color-brand-gold: #ffc928;
+  --color-brand-crimson: #ff4055;
+  --color-brand-sky: #38bdf8;
+  --color-white: #ffffff;
+  --surface-bg: rgb(17 26 36 / 0.4);
+  --surface-border: rgb(255 255 255 / 0.07);
+  --surface-shadow: none;
+  --glass-bg: rgb(5 10 15 / 0.82);
+  --vignette: rgb(5 10 15 / 0.85);
+  --grid-line: rgb(255 255 255 / 0.035);
+  --auth-shadow: 0 30px 100px rgb(0 0 0 / 0.45);
+  --t25: rgb(255 255 255 / 0.25);
+  --t30: rgb(255 255 255 / 0.3);
+  --t35: rgb(255 255 255 / 0.35);
+  --t40: rgb(255 255 255 / 0.4);
+  --t45: rgb(255 255 255 / 0.45);
+  --t50: rgb(255 255 255 / 0.5);
+  --t55: rgb(255 255 255 / 0.55);
+  --t60: rgb(255 255 255 / 0.6);
+  --t65: rgb(255 255 255 / 0.65);
+  --t70: rgb(255 255 255 / 0.7);
+  --t80: rgb(255 255 255 / 0.8);
+  --em70: #4f7cff;
+  --b5: rgb(255 255 255 / 0.05);
+  --b6: rgb(255 255 255 / 0.06);
+  --b7: rgb(255 255 255 / 0.07);
+  --b10: rgb(255 255 255 / 0.1);
+  --b15: rgb(255 255 255 / 0.15);
+  --b20: rgb(255 255 255 / 0.2);
+}
+
+@layer base {
+  body { @apply font-sans bg-brand-dark text-brand-light overflow-x-hidden; }
+  h1, h2, h3, h4, h5, h6 { @apply font-display tracking-tight; }
+  :focus-visible { outline: 2px solid rgb(23 70 224 / 0.55); outline-offset: 2px; }
+}
+
+.surface { background: var(--surface-bg); border: 1px solid var(--surface-border); box-shadow: var(--surface-shadow); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+.auth-card { box-shadow: var(--auth-shadow); }
+.grid-bg { background-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px); background-size: 40px 40px; }
+.text-stroke { -webkit-text-stroke: 1px rgb(17 24 39 / 0.2); color: transparent; }
+.dark .text-stroke { -webkit-text-stroke-color: rgb(255 255 255 / 0.2); }
+.text-stroke:hover { color: #1746e0; }
+.dark .text-stroke:hover { color: #4f7cff; }
+.glass { background: var(--glass-bg); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px); }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+.light .auth-card { background-color: rgb(255 255 255 / 0.9); }
+
+/* Consistent interactive surfaces across light and dark themes */
+:root {
+  --control-bg: #ffffff;
+  --control-hover: #f1f5f9;
+  --control-text: #111827;
+}
+
+:root.dark {
+  --control-bg: #111a24;
+  --control-hover: #1a2938;
+  --control-text: #f8fafc;
+}
+
+.workspace-control {
+  color: var(--control-text);
+  background: var(--control-bg);
+  border: 1px solid var(--surface-border);
+  transition: background-color 180ms ease, border-color 180ms ease,
+    color 180ms ease, transform 180ms ease;
+}
+
+.workspace-control:hover {
+  background: var(--control-hover);
+}
+
+.workspace-primary {
+  color: #ffffff !important;
+  background: #1746e0;
+  border: 1px solid #1746e0;
+  transition: transform 180ms ease, box-shadow 180ms ease,
+    background-color 180ms ease;
+}
+
+.workspace-primary:hover {
+  color: #ffffff !important;
+  background: #123bc2;
+  box-shadow: 0 8px 24px rgb(23 70 224 / 0.2);
+  transform: translateY(-1px);
+}
+
+.dark .workspace-primary {
+  color: #ffffff !important;
+  background: #4f7cff;
+  border-color: #4f7cff;
+}
+
+.dark .workspace-primary:hover {
+  color: #ffffff !important;
+  background: #3867ec;
+}
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

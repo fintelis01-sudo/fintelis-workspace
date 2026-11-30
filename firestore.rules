@@ -1,0 +1,143 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------
+    // HELPER FUNCTIONS
+    // ------------------------------------------
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      return signedIn()
+        && exists(
+          /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)
+        );
+    }
+
+    function hasRole(workspaceId, role) {
+      return isWorkspaceMember(workspaceId)
+        && get(
+          /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)
+        ).data.roles is list
+        && role in get(
+          /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)
+        ).data.roles;
+    }
+
+    function isWorkspaceAdmin(workspaceId) {
+      return hasRole(workspaceId, 'admin');
+    }
+
+    function isDeveloper(workspaceId) {
+      return hasRole(workspaceId, 'developer');
+    }
+
+    function isAgent(workspaceId) {
+      return hasRole(workspaceId, 'agent');
+    }
+
+    // ------------------------------------------
+    // USER PROFILES
+    // Preserve existing email-based profiles.
+    // ------------------------------------------
+
+    match /users/{email} {
+      allow read: if signedIn()
+        && request.auth.token.email.lower() == email;
+
+      allow create, update: if signedIn()
+        && request.auth.token.email.lower() == email
+        && request.resource.data.email == email;
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------
+    // WORKSPACES
+    // Membership records are managed by admins.
+    // ------------------------------------------
+
+    match /workspaces/{workspaceId} {
+      allow read: if isWorkspaceMember(workspaceId);
+      allow create, update, delete: if false;
+
+      match /members/{uid} {
+        allow read: if signedIn()
+          && (
+            request.auth.uid == uid
+            || isWorkspaceAdmin(workspaceId)
+          );
+
+        allow write: if false;
+      }
+    }
+
+    // ------------------------------------------
+    // NOTIFICATIONS
+    // Users can only read and update their own.
+    // ------------------------------------------
+
+    match /notifications/{notificationId} {
+
+      allow read: if signedIn()
+        && resource.data.recipientUid == request.auth.uid
+        && isWorkspaceMember(resource.data.workspaceId);
+
+      allow create: if signedIn()
+        && request.resource.data.recipientUid is string
+        && request.resource.data.workspaceId is string
+        && request.resource.data.title is string
+        && request.resource.data.message is string
+        && request.resource.data.read == false
+        && isWorkspaceMember(request.resource.data.workspaceId)
+        && exists(
+          /databases/$(database)/documents/workspaces/$(request.resource.data.workspaceId)/members/$(request.resource.data.recipientUid)
+        );
+
+      allow update: if signedIn()
+        && resource.data.recipientUid == request.auth.uid
+        && resource.data.workspaceId == request.resource.data.workspaceId
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['read', 'readAt'])
+        && isWorkspaceMember(resource.data.workspaceId);
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------
+    // ACTIVITY LOGS
+    // Immutable audit history.
+    // ------------------------------------------
+
+    match /activity_logs/{logId} {
+
+      allow read: if isWorkspaceMember(resource.data.workspaceId);
+
+      allow create: if signedIn()
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.workspaceId is string
+        && request.resource.data.action is string
+        && request.resource.data.entityType is string
+        && isWorkspaceMember(request.resource.data.workspaceId);
+
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------
+    // SYSTEM LOGS
+    // Reserved for trusted backend operations.
+    // ------------------------------------------
+
+    match /system_logs/{logId} {
+      allow read: if signedIn()
+        && isWorkspaceAdmin(resource.data.workspaceId);
+
+      allow write: if false;
+    }
+  }
+}
