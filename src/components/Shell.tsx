@@ -1,4 +1,3 @@
-
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
@@ -69,12 +68,10 @@ function formatActivityDate(value: unknown) {
 
 export const NAV = [
   { to: '/home', label: 'Home', icon: House },
-  { to: '/projects', label: 'Projects', icon: Workflow },
+  { to: '/WorkBoard', label: 'Workboard', icon: Workflow },
+  { to: '/master-listing', label: 'Master Listing', icon: Table2 },
   { to: '/residences', label: 'Residences', icon: House },
-  { to: '/documents', label: 'Documents', icon: FileText },
-  { to: '/sheet', label: 'Sheets', icon: Table2 },
-  { to: '/workflows', label: 'Workflows', icon: Workflow },
-  { to: '/reports', label: 'Reports', icon: Activity },
+  { to: '/sheet', label: 'Tracker Sheets', icon: FileText },
   { to: '/log-history', label: 'Audit Log', icon: History },
 ];
 
@@ -161,9 +158,10 @@ export function Shell({ route, children }: { route: string; children: React.Reac
           <Magnetic>
             <Link to="/home" className="flex items-center gap-3">
               <Logo size={36} />
-        <span className="font-['Libre_Baskerville'] text-2xl font-bold tracking-wide">
-          LE'FINTELIS
-        </span>            </Link>
+              <span className="font-['Libre_Baskerville'] text-2xl font-bold tracking-wide">
+                LE'FINTELIS
+              </span>
+            </Link>
           </Magnetic>
 
           <nav className="mx-auto hidden items-center gap-4 md:flex">
@@ -362,12 +360,12 @@ export function Shell({ route, children }: { route: string; children: React.Reac
                           </div>
 
                           {(entry.residence_name || entry.unit_number || entry.contact_name) && (
-  <p className="mt-1 text-[11px] text-brand-light/55">
-    {entry.residence_name}
-    {entry.unit_number ? ` · Unit ${entry.unit_number}` : ''}
-    {entry.contact_name ? ` · ${entry.contact_name}` : ''}
-  </p>
-)}
+                            <p className="mt-1 text-[11px] text-brand-light/55">
+                              {entry.residence_name}
+                              {entry.unit_number ? ` · Unit ${entry.unit_number}` : ''}
+                              {entry.contact_name ? ` · ${entry.contact_name}` : ''}
+                            </p>
+                          )}
 
                           {entry.user_name && (
                             <p className="mt-1 text-[10px] text-brand-light/35">
@@ -492,7 +490,6 @@ function Palette({ onClose, onSignOut }: { onClose: () => void; onSignOut: () =>
   );
 }
 
-
 function LeadIntakeModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const { user } = useAuth();
   const [residences, setResidences] = useState<{ key: string; name: string }[]>([]);
@@ -503,10 +500,10 @@ function LeadIntakeModal({ onClose, onSaved }: { onClose: () => void; onSaved: (
   const [form, setForm] = useState({
     residence_key: '', unit_number: '', contact_name: '', contact_number: '',
     lead_type: 'follow_up', listing: '', remarks: '',
-    tower: '', unit_type: '', property_type: '', address: '', built_up: '', land_size: '',
+    tower: '', unit_type: '', property_type: '', address: '', built_up: '',
     bedrooms: '', additional_rooms: '', bathrooms: '', carparks: '',
-    furnishing: '', renovation: '',
-current_tenancy: '',  sell_price: '', rent_price: '', tenancy_availability: '',
+    furnishing: '', sell_price: '', rent_price: '', tenancy_availability: '',
+    land_size: '', renovation: '', current_tenancy: '',
   });
 
   useEffect(() => {
