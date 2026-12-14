@@ -1,170 +1,187 @@
+const { getAllResidences, getResidence } = require('./residences');
+const { readResidenceWorkbook } = require('./residence-reader');
 
-const { google } = require('googleapis');
-const { randomUUID } = require('crypto');
-
-const SHEETS_SCOPE =
-  'https://www.googleapis.com/auth/spreadsheets';
-
-async function getSheetsClient() {
-  const credentialsPath = process.env.GOOGLE_DRIVE_CREDENTIALS;
-
-  if (!credentialsPath) {
-    const error = new Error(
-      'GOOGLE_DRIVE_CREDENTIALS is not configured.'
-    );
-    error.statusCode = 500;
-    throw error;
+function firstValue(record, ...keys) {
+  if (!record || typeof record !== 'object') return null;
+  for (const key of keys) {
+    const value = record[key];
+    if (value !== undefined && value !== null && String(value).trim() !== '') {
+      return value;
+    }
   }
-
-  const auth = new google.auth.GoogleAuth({
-    keyFile: credentialsPath,
-    scopes: [SHEETS_SCOPE],
-  });
-
-  return google.sheets({
-    version: 'v4',
-    auth,
-  });
+  return null;
 }
 
-async function appendResidenceUnit(spreadsheetId, input = {}) {
-  const sheets = await getSheetsClient();
-
-  const response = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: "'UNITS'!A:Z",
-    valueRenderOption: 'UNFORMATTED_VALUE',
-  });
-
-  const rows = response.data.values || [];
-
-  if (rows.length === 0) {
-    const error = new Error('UNITS sheet is empty or has no header row.');
-    error.statusCode = 400;
-    throw error;
+function parsePropertyDetails(value) {
+  if (value === undefined || value === null || value === '') {
+    return { format: 'empty', raw: value ?? null, parsed: null };
   }
-
-  const headers = rows[0].map((header) =>
-    String(header).trim()
-  );
-
-  const requiredHeaders = [
-    'unit_id',
-    'unit_number',
-    'tower_id',
-    'type_id',
-  ];
-
-  for (const header of requiredHeaders) {
-    if (!headers.includes(header)) {
-      const error = new Error(
-        `Required column "${header}" is missing from UNITS.`
-      );
-      error.statusCode = 400;
-      throw error;
-    }
+  if (typeof value === 'object') {
+    return { format: 'object', raw: value, parsed: value };
   }
-
-  const requiredFields = [
-    'unit_number',
-    'tower_id',
-    'type_id',
-    'contact_id',
-  ];
-
-  for (const field of requiredFields) {
-    if (
-      input[field] === undefined ||
-      input[field] === null ||
-      String(input[field]).trim() === ''
-    ) {
-      const error = new Error(`${field} is required.`);
-      error.statusCode = 400;
-      throw error;
-    }
+  const raw = String(value);
+  try {
+    return { format: 'json', raw, parsed: JSON.parse(raw) };
+  } catch {
+    return { format: 'text', raw, parsed: null };
   }
+}
 
-  const unitNumber = String(input.unit_number).trim();
-  const towerId = String(input.tower_id).trim();
+function normalizeLead(lead, residence, index, unitsById) {
+  const leadId = firstValue(lead, 'lead_id');
+  const unitId = firstValue(lead, 'unit_id');
+  const contactId = firstValue(lead, 'contact_id');
+  const unit = unitId ? unitsById.get(String(unitId).trim()) || null : null;
+  const contact = lead.contact || unit?.contact || null;
 
-  const unitNumberIndex = headers.indexOf('unit_number');
-  const towerIdIndex = headers.indexOf('tower_id');
-
-  const duplicate = rows.slice(1).some((row) => {
-    const existingUnit = String(
-      row[unitNumberIndex] ?? ''
-    ).trim().toLowerCase();
-
-    const existingTower = String(
-      row[towerIdIndex] ?? ''
-    ).trim();
-
-    return (
-      existingUnit === unitNumber.toLowerCase() &&
-      existingTower === towerId
-    );
-  });
-
-  if (duplicate) {
-    const error = new Error(
-      'This unit number already exists in the selected tower.'
-    );
-    error.statusCode = 409;
-    throw error;
+  const remarksValue = firstValue(lead, 'remarks', 'notes');
+  const rawDetails = firstValue(lead, 'property_details', 'details', 'special_requirements') || remarksValue;
+  const details = parsePropertyDetails(rawDetails);
+  let cleanRemarks = remarksValue;
+  if (typeof remarksValue === 'string') {
+    try {
+      const parsedRemarks = JSON.parse(remarksValue);
+      if (parsedRemarks && typeof parsedRemarks === 'object' && Object.prototype.hasOwnProperty.call(parsedRemarks, 'propertyDetails')) {
+        cleanRemarks = parsedRemarks.remarks || '';
+      }
+    } catch { /* ordinary free-text remarks */ }
   }
-
-  const unit = {
-    ...input,
-    unit_id: input.unit_id || randomUUID(),
-    unit_number: unitNumber,
-    tower_id: towerId,
-    type_id: String(input.type_id).trim(),
-  };
-
-  const supportedFields = [
-    'unit_id',
-    'unit_number',
-    'contact_id',
-    'tower_id',
-    'type_id',
-    'carparks',
-    'furnishing',
-    'sell_price',
-    'rent_price',
-    'latest_update',
-    'tenancy_availability',
-  ];
-
-  const row = headers.map((header) => {
-    if (!supportedFields.includes(header)) {
-      return '';
-    }
-
-    const value = unit[header];
-
-    return value === undefined || value === null
-      ? ''
-      : value;
-  });
-
-  await sheets.spreadsheets.values.append({
-    spreadsheetId,
-    range: "'UNITS'!A:Z",
-    valueInputOption: 'RAW',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: {
-      values: [row],
-    },
-  });
 
   return {
-    unit_id: unit.unit_id,
-    unit_number: unit.unit_number,
-    tower_id: unit.tower_id,
-    type_id: unit.type_id,
+    id: `${residence.key}:${leadId || `row-${index + 1}`}`,
+    leadId: leadId || null,
+    residence: {
+      key: residence.key,
+      id: residence.id || null,
+      name: residence.name,
+    },
+    source: {
+      type: 'google-sheets',
+      spreadsheetId: residence.spreadsheetId,
+      tab: 'LEADS',
+      rowNumber: lead._rowNumber || null,
+    },
+    unitId: unitId || null,
+    contactId: contactId || null,
+    listing: firstValue(lead, 'listing'),
+    status: firstValue(lead, 'status'),
+    previousStatus: firstValue(lead, 'previous_status'),
+    remarks: cleanRemarks,
+    propertyDetails: details,
+    createdAt: firstValue(lead, 'created_at', 'createdat', 'date_created'),
+    updatedAt: firstValue(lead, 'updated_at', 'updatedat', 'date_updated'),
+    listingUrl: firstValue(lead, 'listing_url', 'propertyguru_url', 'propertyguru_link', 'url'),
+    property: unit ? {
+      unitNumber: firstValue(unit, 'unit_number'),
+      tower: firstValue(unit, 'tower_display') || unit.tower?.tower_display || null,
+      type: firstValue(unit, 'type_display') || unit.type?.type_display || null,
+      propertyType: firstValue(unit, 'property_type') || unit.type?.property_type || null,
+      address: firstValue(unit, 'address', 'full_address', 'location'),
+      builtUp: firstValue(unit, 'built_up'),
+      bedrooms: firstValue(unit, 'bedrooms'),
+      bathrooms: firstValue(unit, 'bathrooms'),
+      carparks: firstValue(unit, 'carparks'),
+      furnishing: firstValue(unit, 'furnishing'),
+      salePrice: firstValue(unit, 'sell_price', 'sale_price', 'selling_price'),
+      rentalPrice: firstValue(unit, 'rent_price', 'rental_price'),
+      tenancyAvailability: firstValue(unit, 'tenancy_availability'),
+      latestUpdate: firstValue(unit, 'latest_update'),
+    } : null,
+    contact: (contact || firstValue(lead, 'contact_name', 'owner_name') || firstValue(details.parsed, 'contactName')) ? {
+      contactId: contactId || contact?.contact_id || null,
+      name: firstValue(lead, 'contact_name', 'owner_name') || firstValue(details.parsed, 'contactName') || firstValue(contact, 'contact_name', 'name'),
+      phone: firstValue(lead, 'contact_number', 'phone') || firstValue(details.parsed, 'contactNumber') || firstValue(contact, 'phone', 'contact_number', 'mobile', 'wsp_username', 'wsp_number', 'telephone'),
+      email: firstValue(contact, 'email'),
+      type: firstValue(contact, 'contact_type'),
+    } : null,
+    integrity: {
+      unitResolved: Boolean(unit),
+      contactResolved: Boolean(contact),
+      leadIdPresent: Boolean(leadId),
+    },
   };
 }
 
-module.exports = {
-  appendResidenceUnit,
-};
+async function getWorkboardSnapshot(options = {}) {
+  const residences = getAllResidences();
+  const results = await Promise.allSettled(residences.map(async (summary) => {
+    const config = getResidence(summary.key);
+    if (!config || !config.spreadsheetId) {
+      throw new Error(`Spreadsheet configuration missing for ${summary.key}.`);
+    }
+
+    // residence-reader expects the Google Spreadsheet ID, not the residence key.
+    const workbook = await readResidenceWorkbook(config.spreadsheetId, options);
+    const units = Array.isArray(workbook.units) ? workbook.units : [];
+    const leads = Array.isArray(workbook.leads) ? workbook.leads : [];
+    const unitsById = new Map();
+
+    for (const unit of units) {
+      const id = String(unit.unit_id || '').trim();
+      if (!id) continue;
+      if (unitsById.has(id)) {
+        throw new Error(`Duplicate unit_id "${id}" in ${summary.key}.`);
+      }
+      unitsById.set(id, unit);
+    }
+
+    const residence = {
+      ...summary,
+      spreadsheetId: config.spreadsheetId,
+      name: workbook.residence?.name || summary.name,
+    };
+
+    return {
+      residence,
+      leads: leads.map((lead, index) => normalizeLead(lead, residence, index, unitsById)),
+    };
+  }));
+
+  const failures = [];
+  const successful = [];
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') successful.push(result.value);
+    else failures.push({
+      residence: residences[index]?.key || 'unknown',
+      message: result.reason?.message || String(result.reason),
+    });
+  });
+
+  // Fail closed: do not show a partial snapshot as a complete board.
+  if (failures.length) {
+    const error = new Error('Unable to load all residence data for the Workboard.');
+    error.statusCode = 503;
+    error.details = failures;
+    throw error;
+  }
+
+  const leads = successful.flatMap((item) => item.leads);
+  const linkedUnits = leads.filter((lead) => lead.integrity.unitResolved).length;
+
+  return {
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    timezone: 'Asia/Kuala_Lumpur',
+    source: 'google-sheets',
+    readOnly: true,
+    counts: {
+      residences: successful.length,
+      leads: leads.length,
+      linkedUnits,
+      unresolvedUnits: leads.length - linkedUnits,
+    },
+    residences: successful.map(({ residence, leads: residenceLeads }) => ({
+      key: residence.key,
+      id: residence.id,
+      name: residence.name,
+      leadCount: residenceLeads.length,
+    })),
+    leads,
+    workflowMapping: {
+      configured: false,
+      message: 'The source lead records are loaded, but Contacted Today qualification rules and final workflow mappings have not been configured.',
+    },
+  };
+}
+
+module.exports = { getWorkboardSnapshot, parsePropertyDetails };

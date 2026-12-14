@@ -14,6 +14,10 @@ import { MasterListing } from './pages/MasterListing';
 import { ResidenceViewer } from './pages/ResidenceViewer';
 import { ResidencesDirectory } from './pages/ResidencesDirectory';
 import { AddUnit } from './pages/AddUnit';
+import { PersonalTracker } from './pages/PersonalTracker';
+import { LogHistory } from './pages/LogHistory';
+import { WorkBoard } from './pages/WorkBoard';
+
 
 export default function App() {
   const route = useRoute();
@@ -49,6 +53,9 @@ export default function App() {
       residenceMatch ? <ResidenceViewer key={residenceKey} residenceKey={residenceKey} /> :
       route === '/projects' ? <ProjectsPage /> :
       route.startsWith('/sheet') ? <SheetPage /> :
+      route === '/personal-tracker' ? <PersonalTracker /> :
+      route === '/log-history' ? <LogHistory /> :
+      route === '/WorkBoard' ? <WorkBoard /> :
       <Placeholder route={route} />;
 
     body = <Shell route={route}>{page}</Shell>;

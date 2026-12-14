@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
+import { go } from '../lib/router';
 
 type Residence = {
   key: string;
@@ -324,14 +325,26 @@ export function MasterListing() {
                 All units across every connected residence, consolidated into one read-only listing.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => void loadListing()}
-              disabled={loading}
-              className="inline-flex h-10 items-center gap-2 self-start rounded-xl border border-brand-light/10 bg-brand-slate px-3.5 text-xs font-medium text-brand-light/75 hover:bg-brand-light/5 disabled:opacity-50 lg:self-auto"
-            >
-              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />Refresh all residences
-            </button>
+           <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+  <button
+    type="button"
+    onClick={() => go('/add-unit')}
+    className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand-emerald px-4 text-xs font-semibold text-brand-dark transition-colors hover:bg-brand-emerald/80"
+  >
+    <span className="text-base leading-none">+</span>
+    Add Unit
+  </button>
+
+  <button
+    type="button"
+    onClick={() => void loadListing()}
+    disabled={loading}
+    className="inline-flex h-10 items-center gap-2 rounded-xl border border-brand-light/10 bg-brand-slate px-3.5 text-xs font-medium text-brand-light/75 hover:bg-brand-light/5 disabled:opacity-50"
+  >
+    <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+    Refresh all residences
+  </button>
+</div>
           </div>
         </header>
 

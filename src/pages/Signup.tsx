@@ -52,10 +52,10 @@ export function Signup({ backHref = '#/login', homeHref = '#/home' }: { backHref
       <form noValidate onSubmit={submit} className="w-full max-w-[460px] rounded-[28px] border border-white/[0.07] bg-brand-slate/45 px-8 pb-7 pt-9 shadow-[0_30px_120px_rgba(0,0,0,0.55),0_0_80px_rgba(23,70,224,0.05)] backdrop-blur-2xl max-sm:px-5">
         <Mark size={44} />
         <h2 className="mb-1.5 mt-5 text-[32px] font-medium">Create account</h2>
-        <p className="mb-7 text-[15px] font-light leading-normal text-brand-light/55">Your email is your unique ID in Fintelis.</p>
+        <p className="mb-7 text-[15px] font-light leading-normal text-brand-light/55">Create your account to access Fintelis Workplace.</p>
 
-        <label className="mb-3 block"><Label>Display name</Label><input autoFocus autoComplete="name" placeholder="Hafizul Amir Aliff" className={inputCls} value={f.displayName} onChange={set('displayName')} /></label>
-        <label className="mb-3 block"><Label>Email (primary key)</Label><input type="email" autoComplete="email" placeholder="name@email.com" className={inputCls} value={f.email} onChange={set('email')} /></label>
+        <label className="mb-3 block"><Label>Display name</Label><input autoFocus autoComplete="name" placeholder="Enter your full name" className={inputCls} value={f.displayName} onChange={set('displayName')} /></label>
+        <label className="mb-3 block"><Label>Email address</Label><input type="email" autoComplete="email" placeholder="name@email.com" className={inputCls} value={f.email} onChange={set('email')} /></label>
 
         <div className="mb-3 grid grid-cols-2 gap-3 max-sm:grid-cols-1">
           <label className="block"><Label>Password</Label>

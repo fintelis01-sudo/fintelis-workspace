@@ -15,6 +15,7 @@
   --color-brand-gold: #e0ad00;
   --color-brand-crimson: #d92736;
   --color-brand-sky: #1769aa;
+  --color-brand-warn: #b45309;
   --color-white: #ffffff;
 }
 
@@ -45,6 +46,12 @@
   --b10: rgb(17 24 39 / 0.15);
   --b15: rgb(17 24 39 / 0.2);
   --b20: rgb(17 24 39 / 0.26);
+
+  /* Shared card tokens */
+  --card-shadow: 0 1px 2px rgb(17 24 39 / 0.04);
+  --card-shadow-hover: 0 1px 2px rgb(17 24 39 / 0.05), 0 12px 32px rgb(23 70 224 / 0.08);
+  --text-subtle: rgb(17 24 39 / 0.64);
+  --text-faint: rgb(17 24 39 / 0.52);
 }
 
 :root.dark {
@@ -58,6 +65,7 @@
   --color-brand-gold: #ffc928;
   --color-brand-crimson: #ff4055;
   --color-brand-sky: #38bdf8;
+  --color-brand-warn: #fbbf24;
   --color-white: #ffffff;
   --surface-bg: rgb(17 26 36 / 0.4);
   --surface-border: rgb(255 255 255 / 0.07);
@@ -84,12 +92,18 @@
   --b10: rgb(255 255 255 / 0.1);
   --b15: rgb(255 255 255 / 0.15);
   --b20: rgb(255 255 255 / 0.2);
+
+  --card-shadow: none;
+  --card-shadow-hover: 0 12px 32px rgb(0 0 0 / 0.32);
+  --text-subtle: rgb(255 255 255 / 0.62);
+  --text-faint: rgb(255 255 255 / 0.46);
 }
 
 @layer base {
-  body { @apply font-sans bg-brand-dark text-brand-light overflow-x-hidden; }
+  body { @apply font-sans bg-brand-dark text-brand-light overflow-x-hidden antialiased; }
   h1, h2, h3, h4, h5, h6 { @apply font-display tracking-tight; }
   :focus-visible { outline: 2px solid rgb(23 70 224 / 0.55); outline-offset: 2px; }
+  :root.dark :focus-visible { outline-color: rgb(79 124 255 / 0.7); }
 }
 
 .surface { background: var(--surface-bg); border: 1px solid var(--surface-border); box-shadow: var(--surface-shadow); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
@@ -121,27 +135,40 @@
   color: var(--control-text);
   background: var(--control-bg);
   border: 1px solid var(--surface-border);
+  outline: none;
   transition: background-color 180ms ease, border-color 180ms ease,
-    color 180ms ease, transform 180ms ease;
+    color 180ms ease, box-shadow 180ms ease;
 }
 
 .workspace-control:hover {
   background: var(--control-hover);
 }
 
+.workspace-control:focus-visible {
+  border-color: color-mix(in srgb, var(--color-brand-emerald) 60%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-brand-emerald) 16%, transparent);
+}
+
+/* Native selects: one look in every browser */
+select.workspace-control {
+  appearance: none;
+  padding-right: 2.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+}
+
 .workspace-primary {
   color: #ffffff !important;
   background: #1746e0;
   border: 1px solid #1746e0;
-  transition: transform 180ms ease, box-shadow 180ms ease,
-    background-color 180ms ease;
+  transition: box-shadow 180ms ease, background-color 180ms ease;
 }
 
 .workspace-primary:hover {
   color: #ffffff !important;
   background: #123bc2;
-  box-shadow: 0 8px 24px rgb(23 70 224 / 0.2);
-  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgb(23 70 224 / 0.22);
 }
 
 .dark .workspace-primary {
@@ -153,6 +180,119 @@
 .dark .workspace-primary:hover {
   color: #ffffff !important;
   background: #3867ec;
+}
+
+/* ------------------------------------------------------------------
+   Design system: one radius, one border, one shadow, one spacing
+   rhythm. Radii: cards 1rem, controls 0.75rem, small buttons 0.625rem.
+------------------------------------------------------------------- */
+@layer components {
+  .card {
+    background: var(--color-brand-slate);
+    border: 1px solid var(--surface-border);
+    border-radius: 1rem;
+    box-shadow: var(--card-shadow);
+    transition: border-color 200ms ease, box-shadow 200ms ease, background-color 200ms ease;
+  }
+
+  .card-interactive {
+    --hover: var(--color-brand-emerald);
+  }
+  .card-interactive.card-gold {
+    --hover: var(--color-brand-gold);
+  }
+  .card-interactive:hover {
+    border-color: color-mix(in srgb, var(--hover) 40%, transparent);
+    box-shadow: var(--card-shadow-hover);
+  }
+
+  .icon-box {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0.75rem;
+    border: 1px solid var(--surface-border);
+    background: var(--color-brand-dark);
+  }
+
+  .text-subtle { color: var(--text-subtle); }
+  .text-faint { color: var(--text-faint); }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    height: 1.75rem;
+    padding: 0 0.75rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--text-subtle);
+    background: color-mix(in srgb, var(--color-brand-light) 5%, transparent);
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    height: 2.25rem;
+    padding: 0 1rem;
+    border-radius: 999px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+
+  .btn-lg {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    height: 2.75rem;
+    padding: 0 1.25rem;
+    border-radius: 0.75rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .btn-sm {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    height: 2.25rem;
+    padding: 0 0.75rem;
+    border-radius: 0.625rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    transition: background-color 180ms ease, border-color 180ms ease, opacity 180ms ease;
+  }
+  .btn-outline {
+    color: inherit;
+    border: 1px solid var(--b10);
+  }
+  .btn-outline:hover { background: var(--control-hover); }
+  .btn-outline:disabled { opacity: 0.4; pointer-events: none; }
+  .btn-wa { background: #087f5b; color: #fff; }
+  .btn-wa:hover { background: #066a4d; }
+
+  .stat { display: inline-flex; align-items: center; gap: 0.375rem; font-variant-numeric: tabular-nums; }
+
+  .field-label {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--text-subtle);
+  }
+
+  .thin-scroll { scrollbar-width: thin; }
+
+  /* Motion that answers a click: the property finder opening */
+  .modal-overlay { animation: overlay-in 160ms ease-out; }
+  .modal-panel { animation: panel-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+}
+
+@keyframes overlay-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes panel-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: none; }
 }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

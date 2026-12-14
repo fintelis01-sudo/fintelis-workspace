@@ -13,6 +13,7 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db } from './firebase';
+const API = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/$/, '');
 
 export type Profile = {
   email: string;            // primary key (also the document id)
@@ -73,6 +74,33 @@ async function loadProfile(email: string): Promise<Profile | null> {
   }
 }
 
+
+const API_BASE = (
+  import.meta.env.VITE_API_URL || 'http://localhost:4000'
+).replace(/\/$/, '');
+
+async function sendAuditEvent(
+  user: User,
+  event: 'login' | 'logout',
+) {
+  const token = await user.getIdToken();
+
+  const response = await fetch(
+    `${API_BASE}/api/gateway/v1/activity/${event}`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(`Unable to record ${event}.`);
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -90,9 +118,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setLoading(false);
   }), []);
 
-  const signIn = useCallback(async (email: string, password: string) => {
-    await signInWithEmailAndPassword(auth, email.trim(), password);
-  }, []);
+const signIn = useCallback(async (email: string, password: string) => {
+  // First, authenticate the user with Firebase.
+  const credential = await signInWithEmailAndPassword(
+    auth,
+    email.trim(),
+    password
+  );
+
+  // Then record the successful login in the Audit Log.
+  try {
+    const token = await credential.user.getIdToken();
+
+    const response = await fetch(
+      `${API}/api/gateway/v1/activity/login`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      }
+    );
+
+    if (!response.ok) {
+      console.error('Unable to record login activity:', await response.text());
+    } else {
+      const result = await response.json();
+
+      if (!result.logged) {
+        console.error('Login succeeded, but activity was not saved.');
+      }
+    }
+  } catch (error) {
+    console.error('Login activity logging failed:', error);
+  }
+}, []);
 
   const signUp = useCallback(async (input: SignUpInput) => {
     const email = emailKey(input.email);
@@ -110,8 +172,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setProfile(data);
   }, []);
 
-  const signOut = useCallback(async () => { await fbSignOut(auth); }, []);
-  const resetPassword = useCallback(async (email: string) => { await sendPasswordResetEmail(auth, email.trim()); }, []);
+
+const signOut = useCallback(async () => {
+  const currentUser = auth.currentUser;
+
+  if (currentUser) {
+    try {
+      await sendAuditEvent(currentUser, 'logout');
+    } catch (error) {
+      console.error('Logout audit could not be saved:', error);
+    }
+  }
+
+  await fbSignOut(auth);
+}, []);
+
+const resetPassword = useCallback(async (email: string) => { await sendPasswordResetEmail(auth, email.trim()); }, []);
 
   const value = useMemo(() => ({ user, profile, loading, signIn, signUp, signOut, resetPassword }), [user, profile, loading, signIn, signUp, signOut, resetPassword]);
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;

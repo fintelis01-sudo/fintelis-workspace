@@ -101,7 +101,7 @@ function indexBy(records, field) {
   return map;
 }
 
-async function readResidenceWorkbook(spreadsheetId, options = {}) {
+async function readResidenceWorkbookUncached(spreadsheetId, options = {}) {
   if (!spreadsheetId || typeof spreadsheetId !== 'string') {
     throw new Error('A valid Google Spreadsheet ID is required.');
   }
@@ -289,6 +289,35 @@ async function readResidenceWorkbook(spreadsheetId, options = {}) {
   };
 }
 
+
+// Short in-memory cache: one shared read per residence during the TTL.
+const CACHE_TTL_MS = 60 * 1000;
+const workbookCache = new Map();
+
+async function readResidenceWorkbook(spreadsheetId, options = {}) {
+  const cached = workbookCache.get(spreadsheetId);
+  if (cached && cached.expiresAt > Date.now()) return cached.promise;
+
+  const promise = readResidenceWorkbookUncached(spreadsheetId, options);
+  workbookCache.set(spreadsheetId, {
+    promise,
+    expiresAt: Date.now() + CACHE_TTL_MS,
+  });
+
+  try {
+    return await promise;
+  } catch (error) {
+    workbookCache.delete(spreadsheetId);
+    throw error;
+  }
+}
+
+function clearResidenceWorkbookCache(spreadsheetId) {
+  if (spreadsheetId) workbookCache.delete(spreadsheetId);
+  else workbookCache.clear();
+}
+
 module.exports = {
   readResidenceWorkbook,
+  clearResidenceWorkbookCache,
 };

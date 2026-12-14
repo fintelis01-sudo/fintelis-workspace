@@ -17,6 +17,10 @@ import {
   Mail,
   Phone,
   MessageCircle,
+  ClipboardPaste,
+  Copy,
+  MessageSquare,
+  Send,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { go } from '../lib/router';
@@ -68,6 +72,54 @@ type ResidenceData = {
 
 const API_BASE =
   (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/$/, '');
+
+type ExcelPasteRow = {
+  unit_number: string;
+  contact_name: string;
+  contact_id: string;
+  source_row: number;
+};
+
+function parseExcelPaste(input: string): ExcelPasteRow[] {
+  const parsed: ExcelPasteRow[] = [];
+  const lines = input.split(/\r?\n/).filter((line) => line.trim() !== '');
+
+  lines.forEach((line, index) => {
+    let columns: string[];
+    if (line.includes('\t')) {
+      columns = line.split('\t');
+    } else if (line.includes('|')) {
+      columns = line.split('|');
+      if (columns[0]?.trim() === '') columns.shift();
+      if (columns[columns.length - 1]?.trim() === '') columns.pop();
+    } else {
+      return;
+    }
+
+    const clean = (value: string) => value.trim().replace(/^"|"$/g, '').trim();
+    const address = clean(columns[1] || '');
+    const contactName = clean(columns[2] || '');
+    const contactId = clean(columns[3] || '');
+
+    // Ignore Markdown separator rows and common header rows.
+    if (columns.every((column) => /^\s*:?-{2,}:?\s*$/.test(column))) return;
+    if (/address|owner.?name|contact.?name|phone|contact.?number/i.test(`${address} ${contactName} ${contactId}`)) return;
+
+    const unitNumber = address.split(',')[0].trim();
+    const phoneDigits = contactId.replace(/\D/g, '');
+    if (!unitNumber || !contactName || phoneDigits.length < 6) return;
+
+    parsed.push({
+      unit_number: unitNumber,
+      contact_name: contactName,
+      contact_id: contactId,
+      source_row: index + 1,
+    });
+  });
+
+  return parsed;
+}
+
 
 function value(unit: Unit, ...keys: string[]) {
   for (const key of keys) {
@@ -138,6 +190,15 @@ function datePresentation(input: string) {
   const days = Math.round((target.getTime() - startToday.getTime()) / 86400000);
   const relative = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : days === -1 ? 'Yesterday' : days > 1 ? `In ${days} days` : `${Math.abs(days)} days ago`;
   return { date: new Intl.DateTimeFormat('en-MY', { day: '2-digit', month: 'short', year: 'numeric' }).format(date), relative };
+}
+
+function followUpDateText(input: unknown) {
+  if (!input) return 'Just now';
+  const value = input as { _seconds?: number; seconds?: number; toDate?: () => Date };
+  const date = typeof value.toDate === 'function'
+    ? value.toDate()
+    : new Date((value._seconds ?? value.seconds ?? 0) * 1000);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('en-GB');
 }
 
 function updateStatus(input: string) {
@@ -307,10 +368,137 @@ export function ResidenceViewer({
   const [tableWidth, setTableWidth] = useState(1250);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [showScrollNav, setShowScrollNav] = useState(false);
+  const [showExcelPaste, setShowExcelPaste] = useState(false);
+  const [pastedExcel, setPastedExcel] = useState('');
+  const [pasteSaving, setPasteSaving] = useState(false);
+  const [pasteError, setPasteError] = useState('');
+  const [pasteResult, setPasteResult] = useState<{ saved: Array<{ unit_number: string; contact_name: string; contact_id: string }>; skipped: Array<{ row: number; unit_number?: string; reason: string }>; updated_contacts: number; created_contacts: number } | null>(null);
+  const parsedPasteRows = useMemo(() => parseExcelPaste(pastedExcel), [pastedExcel]);
+  const [followUpUnit, setFollowUpUnit] = useState<Unit | null>(null);
+  const [followUpComments, setFollowUpComments] = useState<Array<{ id: string; user_name?: string; comment?: string; status?: string; created_at?: unknown }>>([]);
+  const [followUpStatus, setFollowUpStatus] = useState('Available for Rent');
+  const [followUpComment, setFollowUpComment] = useState('');
+  const [followUpLoading, setFollowUpLoading] = useState(false);
+  const [followUpSaving, setFollowUpSaving] = useState(false);
+  const [followUpError, setFollowUpError] = useState('');
+  const [followUpNotice, setFollowUpNotice] = useState('');
 
   async function getToken() {
     if (!user) throw new Error('Please sign in again.');
     return user.getIdToken();
+  }
+
+  async function savePastedExcelRows() {
+    if (!parsedPasteRows.length) {
+      setPasteError('No valid rows found. Paste Excel columns in this order: row number, address, contact name, contact number.');
+      return;
+    }
+
+    setPasteSaving(true);
+    setPasteError('');
+    setPasteResult(null);
+    try {
+      const token = await getToken();
+      const response = await fetch(
+        `${API_BASE}/api/gateway/v1/residences/${encodeURIComponent(residenceKey)}/units/paste`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ rows: parsedPasteRows }),
+        }
+      );
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Unable to save pasted rows.');
+      setPasteResult(result);
+      await loadUnits(residenceKey);
+    } catch (err) {
+      setPasteError(err instanceof Error ? err.message : 'Unable to save pasted rows.');
+    } finally {
+      setPasteSaving(false);
+    }
+  }
+
+  async function loadFollowUpComments(unit: Unit) {
+    const token = await getToken();
+    const unitNumber = value(unit, 'unit_number', 'unit_id');
+    const params = new URLSearchParams({ residenceKey, unitNumber });
+    const response = await fetch(`${API_BASE}/api/gateway/v1/activity/follow-up/comments?${params}`, {
+      headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+    });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || 'Unable to load follow-up comments.');
+    setFollowUpComments(Array.isArray(body.comments) ? body.comments : []);
+  }
+
+  async function openFollowUp(unit: Unit) {
+    setFollowUpUnit(unit);
+    setFollowUpComments([]);
+    setFollowUpComment('');
+    setFollowUpStatus(value(unit, 'latest_update') === '—' ? 'Available for Rent' : value(unit, 'latest_update'));
+    setFollowUpError('');
+    setFollowUpNotice('');
+    setFollowUpLoading(true);
+    try {
+      const token = await getToken();
+      const response = await fetch(`${API_BASE}/api/gateway/v1/activity/follow-up/start`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          residenceKey, residenceName,
+          unitNumber: value(unit, 'unit_number', 'unit_id'),
+          unitId: value(unit, 'unit_id'),
+          contactId: String(unit.contact_id ?? ''), contactName: ownerName(unit),
+        }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Unable to add this unit to your follow-up tracker.');
+      await loadFollowUpComments(unit);
+      setFollowUpNotice('Unit added to your Personal Tracker.');
+    } catch (err) {
+      setFollowUpError(err instanceof Error ? err.message : 'Unable to open follow-up.');
+    } finally { setFollowUpLoading(false); }
+  }
+
+  async function submitFollowUp() {
+    if (!followUpUnit || !followUpComment.trim()) {
+      setFollowUpError('Please enter a follow-up comment.');
+      return;
+    }
+    setFollowUpSaving(true); setFollowUpError(''); setFollowUpNotice('');
+    try {
+      const token = await getToken();
+      const response = await fetch(`${API_BASE}/api/gateway/v1/activity/follow-up`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          residenceKey, residenceName,
+          unitNumber: value(followUpUnit, 'unit_number', 'unit_id'),
+          unitId: value(followUpUnit, 'unit_id'),
+          contactId: String(followUpUnit.contact_id ?? ''), contactName: ownerName(followUpUnit),
+          status: followUpStatus, comment: followUpComment.trim(),
+        }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Unable to save follow-up.');
+      setFollowUpComment('');
+      await loadFollowUpComments(followUpUnit);
+      setFollowUpNotice('Follow-up saved successfully.');
+      await loadUnits(residenceKey);
+    } catch (err) {
+      setFollowUpError(err instanceof Error ? err.message : 'Unable to save follow-up.');
+    } finally { setFollowUpSaving(false); }
+  }
+
+  async function copyContact(unit: Unit) {
+    const parts = [ownerName(unit), String(unit.contact_id ?? '').trim(), contactValue(unit, 'email', 'contact_email')].filter(Boolean);
+    try {
+      await navigator.clipboard.writeText(parts.join('\n'));
+    } catch {
+      setFollowUpError('Clipboard access is unavailable in this browser.');
+    }
   }
 
   async function loadResidences() {
@@ -565,6 +753,18 @@ export function ResidenceViewer({
               >
                 {residences.map((residence) => <option key={residence.key} value={residence.key}>{residence.name}</option>)}
               </select>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowExcelPaste(true);
+                  setPastedExcel('');
+                  setPasteResult(null);
+                  setPasteError('');
+                }}
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand-emerald px-3.5 text-xs font-semibold text-brand-dark hover:bg-brand-emerald/80"
+              >
+                <ClipboardPaste size={14} />Paste Excel
+              </button>
               <button type="button" onClick={() => void loadUnits(residenceKey)} disabled={loading} className="inline-flex h-10 items-center gap-2 rounded-xl border border-brand-light/10 rv-field px-3 text-xs text-brand-light/70 hover:bg-brand-light/5 disabled:opacity-50">
                 <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />Refresh
               </button>
@@ -644,25 +844,23 @@ export function ResidenceViewer({
                       <td className="px-3.5 py-4 text-xs text-brand-light/70">{value(unit, 'furnishing')}</td>
                       <td className="px-3.5 py-4 text-xs text-brand-light/70">{value(unit, 'built_up')}</td>
                       <td className="px-3.5 py-4 text-xs text-brand-light/80">
-                        <div className="group relative w-fit" tabIndex={0} aria-label={`Contact details for ${contactLinkLabel(unit)}`}>
-                          <span className="border-b border-dotted border-current/25 text-current/80">
-                            {contactLinkLabel(unit)}
-                          </span>
-                          <div className="invisible fixed left-1/2 top-1/3 z-[100] w-72 -translate-x-1/2 rounded-xl rv-popover p-3 opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
-                            <p className="mb-2 text-xs font-semibold">{contactLinkLabel(unit)}</p>
-                            <p className="mb-2 text-[10px] rv-muted">Contact ID: {unit.contact_id === undefined || unit.contact_id === null || String(unit.contact_id).trim() === '' ? 'Not provided' : String(unit.contact_id).trim()}</p>
-                            {contactValue(unit, 'contact_type') && <p className="mb-1 text-[11px] rv-muted">Contact type: {contactValue(unit, 'contact_type')}</p>}
-                            {unitContactPhone(unit).display !== '—' && <div className="mb-1 text-[11px] rv-muted">
-                              <p className="flex items-center gap-2"><Phone size={12} />{unitContactPhone(unit).display}</p>
-                              {unitContactPhone(unit).e164 && <div className="mt-1 flex gap-3 pl-5">
-                                <a className="underline underline-offset-2" href={`tel:${unitContactPhone(unit).e164}`}>Call</a>
-                                <a className="underline underline-offset-2" href={`https://wa.me/${unitContactPhone(unit).e164!.replace('+', '')}`} target="_blank" rel="noreferrer">Open WhatsApp</a>
-                              </div>}
-                              {unitContactPhone(unit).confidence === 'unverified' && <p className="mt-1 pl-5 text-[10px] opacity-70">Number format unverified — no direct action available</p>}
-                            </div>}
-                            {contactValue(unit, 'email', 'contact_email') && <p className="mb-1 flex items-center gap-2 break-all text-[11px] rv-muted"><Mail size={12} />{contactValue(unit, 'email', 'contact_email')}</p>}
-                            {contactValue(unit, 'wsp_username') && <p className="flex items-center gap-2 text-[11px] rv-muted"><MessageCircle size={12} />{contactValue(unit, 'wsp_username')}</p>}
-                            {!ownerName(unit) && <p className="text-[11px] rv-muted">No matching contact record was supplied by the API.</p>}
+                        <div className="space-y-2">
+                          <div className="font-medium">{contactLinkLabel(unit)}</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button type="button" onClick={(event) => { event.stopPropagation(); void copyContact(unit); }} className="inline-flex items-center gap-1 rounded-lg border border-brand-light/15 px-2 py-1.5 text-[10px] hover:bg-brand-light/5"><Copy size={11}/>Copy Contact</button>
+                            <button type="button" onClick={(event) => { event.stopPropagation(); void openFollowUp(unit); }} className="inline-flex items-center gap-1 rounded-lg bg-brand-emerald px-2 py-1.5 text-[10px] font-semibold text-brand-dark hover:bg-brand-emerald/80"><MessageSquare size={11}/>Follow Up</button>
+                          </div>
+                          <div className="group relative w-fit" tabIndex={0} aria-label={`Contact details for ${contactLinkLabel(unit)}`}>
+                            <span className="cursor-help text-[10px] text-brand-light/40 underline decoration-dotted underline-offset-2">Contact details</span>
+                            <div className="invisible fixed left-1/2 top-1/3 z-[100] w-72 -translate-x-1/2 rounded-xl rv-popover p-3 opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
+                              <p className="mb-2 text-xs font-semibold">{contactLinkLabel(unit)}</p>
+                              <p className="mb-2 text-[10px] rv-muted">Contact ID: {unit.contact_id === undefined || unit.contact_id === null || String(unit.contact_id).trim() === '' ? 'Not provided' : String(unit.contact_id).trim()}</p>
+                              {contactValue(unit, 'contact_type') && <p className="mb-1 text-[11px] rv-muted">Contact type: {contactValue(unit, 'contact_type')}</p>}
+                              {unitContactPhone(unit).display !== '—' && <div className="mb-1 text-[11px] rv-muted"><p className="flex items-center gap-2"><Phone size={12} />{unitContactPhone(unit).display}</p>{unitContactPhone(unit).e164 && <div className="mt-1 flex gap-3 pl-5"><a className="underline underline-offset-2" href={`tel:${unitContactPhone(unit).e164}`}>Call</a><a className="underline underline-offset-2" href={`https://wa.me/${unitContactPhone(unit).e164!.replace('+', '')}`} target="_blank" rel="noreferrer">Open WhatsApp</a></div>}{unitContactPhone(unit).confidence === 'unverified' && <p className="mt-1 pl-5 text-[10px] opacity-70">Number format unverified — no direct action available</p>}</div>}
+                              {contactValue(unit, 'email', 'contact_email') && <p className="mb-1 flex items-center gap-2 break-all text-[11px] rv-muted"><Mail size={12} />{contactValue(unit, 'email', 'contact_email')}</p>}
+                              {contactValue(unit, 'wsp_username') && <p className="flex items-center gap-2 text-[11px] rv-muted"><MessageCircle size={12} />{contactValue(unit, 'wsp_username')}</p>}
+                              {!ownerName(unit) && <p className="text-[11px] rv-muted">No matching contact record was supplied by the API.</p>}
+                            </div>
                           </div>
                         </div>
                       </td>
@@ -741,6 +939,99 @@ export function ResidenceViewer({
           </aside>
         </div>
       </div>
+      {followUpUnit && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setFollowUpUnit(null); }}>
+          <section className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-brand-light/15 bg-brand-slate text-brand-light shadow-2xl">
+            <header className="flex items-start justify-between gap-4 border-b border-brand-light/10 p-5">
+              <div><p className="text-[10px] font-semibold uppercase tracking-[.16em] text-brand-emerald">Unit follow-up</p><h2 className="mt-1 text-lg font-semibold">{value(followUpUnit, 'unit_number', 'unit_id')}</h2><p className="mt-1 text-xs text-brand-light/50">{residenceName} · {ownerName(followUpUnit) || 'Contact unavailable'}</p></div>
+              <button type="button" onClick={() => setFollowUpUnit(null)} className="rounded-lg p-2 text-brand-light/60 hover:bg-brand-light/10" aria-label="Close follow-up"><X size={18}/></button>
+            </header>
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+              {followUpNotice && <p className="rounded-lg border border-brand-emerald/20 bg-brand-emerald/10 px-3 py-2 text-xs text-brand-emerald">{followUpNotice}</p>}
+              {followUpError && <p className="rounded-lg border border-red-400/20 bg-red-400/10 px-3 py-2 text-xs text-red-300">{followUpError}</p>}
+              <div><div className="mb-2 flex items-center justify-between"><h3 className="text-xs font-semibold">Follow-up comments</h3><span className="text-[10px] text-brand-light/40">{followUpComments.length} updates</span></div>
+                {followUpLoading ? <p className="py-6 text-center text-xs text-brand-light/45">Opening your tracker…</p> : followUpComments.length ? <div className="space-y-3">{followUpComments.map((item) => <article key={item.id} className="rounded-xl border border-brand-light/10 bg-brand-dark/35 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-semibold">{item.user_name || 'Team member'}</span><span className="text-[10px] text-brand-light/40">{followUpDateText(item.created_at)}</span></div>{item.status && <p className="mt-1 text-[10px] font-semibold text-brand-emerald">{item.status}</p>}<p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-brand-light/75">{item.comment}</p></article>)}</div> : <p className="rounded-xl border border-dashed border-brand-light/15 px-3 py-6 text-center text-xs text-brand-light/40">No comments yet. Add the first follow-up below.</p>}
+              </div>
+              <div className="border-t border-brand-light/10 pt-4"><h3 className="mb-3 text-xs font-semibold">Add follow-up update</h3><label className="block text-[10px] text-brand-light/55">Latest update / lead status<select value={followUpStatus} onChange={(event) => setFollowUpStatus(event.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-brand-light/15 bg-brand-dark px-3 text-xs text-brand-light outline-none"><option>Available for Rent</option><option>Available for Sale</option><option>Available for Rent (Expected)</option><option>Waiting for more details</option><option>Not Available</option><option>No reply / Blank</option></select></label><label className="mt-3 block text-[10px] text-brand-light/55">Comment<textarea value={followUpComment} onChange={(event) => setFollowUpComment(event.target.value)} rows={3} placeholder="E.g. Called owner, waiting for confirmation…" className="mt-1.5 w-full rounded-xl border border-brand-light/15 bg-brand-dark p-3 text-xs text-brand-light outline-none placeholder:text-brand-light/30"/></label><div className="mt-3 flex justify-end"><button type="button" onClick={() => void submitFollowUp()} disabled={followUpSaving || !followUpComment.trim()} className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand-emerald px-4 text-xs font-semibold text-brand-dark disabled:opacity-50">{followUpSaving ? <RefreshCw size={14} className="animate-spin"/> : <Send size={14}/>} {followUpSaving ? 'Saving…' : 'Save Follow-up'}</button></div></div>
+            </div>
+          </section>
+        </div>
+      )}
+      {showExcelPaste && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+          <section className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-brand-light/15 bg-brand-slate p-5 text-brand-light shadow-2xl sm:p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-brand-emerald">Excel quick entry</p>
+                <h2 className="mt-1 text-xl font-semibold">Paste units — {residenceName}</h2>
+                <p className="mt-2 text-xs leading-5 text-brand-light/55">Copy rows directly from Excel and paste below. The importer reads the address from column 2, contact name from column 3 and contact number from column 4.</p>
+              </div>
+              <button type="button" onClick={() => setShowExcelPaste(false)} className="rounded-lg p-2 text-brand-light/60 hover:bg-brand-light/10" aria-label="Close paste window"><X size={18} /></button>
+            </div>
+
+            <label className="mt-5 block">
+              <span className="mb-2 block text-xs font-medium text-brand-light/75">Paste Excel rows</span>
+              <textarea
+                value={pastedExcel}
+                onChange={(event) => {
+                  setPastedExcel(event.target.value);
+                  setPasteResult(null);
+                  setPasteError('');
+                }}
+                rows={7}
+                placeholder={'1\t1-10-1, SUITE SENTRAL...\tTHIYAGARAJAN A/L GOVINDASAMY\t126310592'}
+                className="w-full rounded-xl border border-brand-light/15 bg-brand-dark p-3 font-mono text-xs leading-5 text-brand-light outline-none placeholder:text-brand-light/30 focus:border-brand-emerald/60"
+              />
+            </label>
+
+            <div className="mt-4 flex items-center justify-between gap-3">
+              <p className="text-xs text-brand-light/55">{parsedPasteRows.length} valid row(s) detected</p>
+              <button type="button" onClick={() => { setPastedExcel(''); setPasteResult(null); setPasteError(''); }} className="text-xs text-brand-light/55 underline underline-offset-2 hover:text-brand-light">Clear</button>
+            </div>
+
+            {parsedPasteRows.length > 0 && (
+              <div className="mt-3 overflow-x-auto rounded-xl border border-brand-light/10">
+                <table className="w-full min-w-[520px] text-left text-xs">
+                  <thead className="bg-brand-dark/60 text-[10px] uppercase tracking-wider text-brand-light/45">
+                    <tr><th className="px-3 py-2.5">Unit number</th><th className="px-3 py-2.5">Contact name</th><th className="px-3 py-2.5">Contact number</th></tr>
+                  </thead>
+                  <tbody>
+                    {parsedPasteRows.slice(0, 12).map((row, index) => (
+                      <tr key={`${row.unit_number}-${index}`} className="border-t border-brand-light/10">
+                        <td className="px-3 py-2.5 font-semibold">{row.unit_number}</td>
+                        <td className="px-3 py-2.5">{row.contact_name}</td>
+                        <td className="px-3 py-2.5">{row.contact_id}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {parsedPasteRows.length > 12 && <p className="px-3 py-2 text-[10px] text-brand-light/45">Showing first 12 of {parsedPasteRows.length} rows.</p>}
+              </div>
+            )}
+
+            <div className="mt-4 rounded-xl border border-brand-light/10 bg-brand-dark/35 p-3 text-[11px] leading-5 text-brand-light/60">
+              Existing contact numbers will keep their contact ID and other details, while the contact name is updated to the pasted name. New contacts are created with contact type Owner. Duplicate unit numbers are skipped. Tower and unit type are left blank.
+            </div>
+
+            {pasteError && <p className="mt-3 rounded-lg border border-red-400/20 bg-red-400/5 px-3 py-2 text-xs text-red-300">{pasteError}</p>}
+            {pasteResult && (
+              <div className="mt-3 rounded-xl border border-brand-emerald/25 bg-brand-emerald/5 p-3 text-xs">
+                <p className="font-semibold text-brand-emerald">Import completed</p>
+                <p className="mt-1 text-brand-light/75">{pasteResult.saved.length} unit(s) saved · {pasteResult.created_contacts} new contact(s) · {pasteResult.updated_contacts} existing contact name(s) updated · {pasteResult.skipped.length} row(s) skipped</p>
+                {pasteResult.skipped.length > 0 && <ul className="mt-2 space-y-1 text-[11px] text-amber-200">{pasteResult.skipped.map((item, index) => <li key={`${item.row}-${index}`}>Row {item.row}{item.unit_number ? ` (${item.unit_number})` : ''}: {item.reason}</li>)}</ul>}
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setShowExcelPaste(false)} className="h-10 rounded-xl border border-brand-light/15 px-4 text-xs text-brand-light/70 hover:bg-brand-light/5">Close</button>
+              <button type="button" onClick={() => void savePastedExcelRows()} disabled={pasteSaving || parsedPasteRows.length === 0} className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand-emerald px-4 text-xs font-semibold text-brand-dark hover:bg-brand-emerald/80 disabled:cursor-not-allowed disabled:opacity-50">
+                {pasteSaving ? <RefreshCw size={14} className="animate-spin" /> : <ClipboardPaste size={14} />}
+                {pasteSaving ? 'Saving...' : 'Save valid rows'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       {showScrollNav && <div className="fixed bottom-6 right-5 z-40 flex flex-col items-center gap-1 rounded-full border border-brand-light/15 bg-brand-slate/95 p-1.5 shadow-xl backdrop-blur" aria-label="Page scroll navigator"><button type="button" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} className="grid h-8 w-8 place-items-center rounded-full text-brand-light/70 hover:bg-brand-light/10" aria-label="Scroll to top"><ArrowUp size={15} /></button><div className="h-16 w-1 overflow-hidden rounded-full bg-brand-light/10"><div className="w-full rounded-full bg-brand-emerald" style={{ height: `${Math.max(5, scrollProgress * 100)}%` }} /></div><button type="button" onClick={() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })} className="grid h-8 w-8 place-items-center rounded-full text-brand-light/70 hover:bg-brand-light/10" aria-label="Scroll to bottom"><ArrowDown size={15} /></button></div>}
     </main>
   );
