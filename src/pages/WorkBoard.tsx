@@ -159,17 +159,16 @@ export function WorkBoard() {
   };
 
   function person(lead: Lead) {
-    const moved = moves[lead.id];
-    if (moved) return { label: 'Moved by', name: moved.by };
-    if (lead.createdByName) return { label: 'Created by', name: lead.createdByName };
-    const d = details(lead);
-    const entry = activities.find((a) => d.unit && text(a.unit_number) === d.unit && text(a.residence_name) === d.residence);
-    return entry?.user_name ? { label: 'Last activity by', name: entry.user_name } : { label: 'Created by', name: 'Not recorded' };
+    const owner = text(lead.createdByName);
+
+    return {
+      label: 'Lead owner',
+      name: owner || 'Not recorded',
+    };
   }
 
   function card(lead: Lead, stage: Stage) {
     const d = details(lead);
-    const missing = Object.keys(d.values).filter((k) => !d.values[k]);
     const who = person(lead);
     const link = moves[lead.id]?.url || lead.listingUrl || '';
 
@@ -180,7 +179,6 @@ export function WorkBoard() {
           <p className="truncate text-xs text-brand-light/50">{d.residence || 'Residence not stated'}</p>
           <p className="mt-2 truncate text-lg font-semibold tabular-nums">{d.values.Price || 'Price not stated'}</p>
           <p className="truncate text-xs text-brand-light/60">{d.values['Owner name'] || 'No owner name'} · {d.values.Contact || 'No contact'}</p>
-          {stage === 'contacted' && missing.length > 0 && <p className="mt-2 line-clamp-2 text-[11px] text-amber-400">Missing: {missing.join(', ')}</p>}
         </button>
 
         <div className="mt-2 flex items-center gap-2 rounded-xl bg-brand-light/[0.05] px-2.5 py-2">

@@ -66,6 +66,13 @@ function normalizeLead(lead, residence, index, unitsById) {
     remarks: firstValue(lead, 'remarks', 'notes'),
     propertyDetails: details,
     createdAt: firstValue(lead, 'created_at', 'createdat', 'date_created'),
+    createdByName: firstValue(
+      lead,
+      'created_by',
+      'createdby',
+      'created_by_name',
+      'createdbyname'
+    ),
     updatedAt: firstValue(lead, 'updated_at', 'updatedat', 'date_updated'),
     listingUrl: firstValue(lead, 'listing_url', 'propertyguru_url', 'propertyguru_link', 'url'),
     property: unit ? {

@@ -719,16 +719,56 @@ async function appendLeadIntake(spreadsheetId, input = {}, options = {}) {
     throw httpError('Add a lead_type column to LEADS (for example, after lead_id) before using lead intake.', 400);
   }
 
-  const towerDisplay = normalize(details.tower || input.tower);
-  let towerId = '';
-  if (towerDisplay) {
-    const matchingTowers = towerRows.slice(1).filter(row =>
-      normalize(row[towerIndex.get('tower_display')]).toLowerCase() === towerDisplay.toLowerCase()
+  // ==========================================
+// VALIDATE EXISTING TOWER — READ ONLY
+// ==========================================
+
+function normalizeTower(value) {
+  return normalize(value)
+    .toLowerCase()
+    .replace(/^tower\s*/i, '')
+    .replace(/\s+/g, '');
+}
+
+const towerDisplay = normalize(details.tower || input.tower);
+let towerId = '';
+
+if (towerDisplay) {
+  const requestedTower = normalizeTower(towerDisplay);
+
+  const matchingTowers = towerRows.slice(1).filter((row) => {
+    const existingId = normalize(
+      row[towerIndex.get('tower_id')]
     );
-    if (!matchingTowers.length) throw httpError(`Tower "${towerDisplay}" was not found in TOWERS. TOWERS will not be modified.`, 400);
-    if (matchingTowers.length > 1) throw httpError(`More than one tower matches "${towerDisplay}". Please resolve the duplicate TOWERS entries.`, 409);
-    towerId = normalize(matchingTowers[0][towerIndex.get('tower_id')]);
+
+    const existingDisplay = normalize(
+      row[towerIndex.get('tower_display')]
+    );
+
+    return (
+      normalizeTower(existingId) === requestedTower ||
+      normalizeTower(existingDisplay) === requestedTower
+    );
+  });
+
+  if (!matchingTowers.length) {
+    throw httpError(
+      `Tower "${towerDisplay}" was not found in the existing TOWERS records.`,
+      400
+    );
   }
+
+  if (matchingTowers.length > 1) {
+    throw httpError(
+      `More than one tower matches "${towerDisplay}". Please resolve the duplicate TOWERS entries.`,
+      409
+    );
+  }
+
+  towerId = normalize(
+    matchingTowers[0][towerIndex.get('tower_id')]
+  );
+}
 
   // Resolve the unit by unit number and, when supplied, the existing tower.
   const unitMatches = unitRows.slice(1).map((row, offset) => ({ row, rowNumber: offset + 2 }))
