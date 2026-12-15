@@ -34,18 +34,14 @@ function normalizeLead(lead, residence, index, unitsById) {
   const unit = unitId ? unitsById.get(String(unitId).trim()) || null : null;
   const contact = lead.contact || unit?.contact || null;
 
-  const remarksValue = firstValue(lead, 'remarks', 'notes');
-  const rawDetails = firstValue(lead, 'property_details', 'details', 'special_requirements') || remarksValue;
+  const rawDetails = firstValue(
+    lead,
+    'property_details',
+    'details',
+    'special_requirements',
+    'remarks'
+  );
   const details = parsePropertyDetails(rawDetails);
-  let cleanRemarks = remarksValue;
-  if (typeof remarksValue === 'string') {
-    try {
-      const parsedRemarks = JSON.parse(remarksValue);
-      if (parsedRemarks && typeof parsedRemarks === 'object' && Object.prototype.hasOwnProperty.call(parsedRemarks, 'propertyDetails')) {
-        cleanRemarks = parsedRemarks.remarks || '';
-      }
-    } catch { /* ordinary free-text remarks */ }
-  }
 
   return {
     id: `${residence.key}:${leadId || `row-${index + 1}`}`,
@@ -64,9 +60,10 @@ function normalizeLead(lead, residence, index, unitsById) {
     unitId: unitId || null,
     contactId: contactId || null,
     listing: firstValue(lead, 'listing'),
+    leadType: firstValue(lead, 'lead_type', 'leadtype'),
     status: firstValue(lead, 'status'),
     previousStatus: firstValue(lead, 'previous_status'),
-    remarks: cleanRemarks,
+    remarks: firstValue(lead, 'remarks', 'notes'),
     propertyDetails: details,
     createdAt: firstValue(lead, 'created_at', 'createdat', 'date_created'),
     updatedAt: firstValue(lead, 'updated_at', 'updatedat', 'date_updated'),
@@ -87,10 +84,10 @@ function normalizeLead(lead, residence, index, unitsById) {
       tenancyAvailability: firstValue(unit, 'tenancy_availability'),
       latestUpdate: firstValue(unit, 'latest_update'),
     } : null,
-    contact: (contact || firstValue(lead, 'contact_name', 'owner_name') || firstValue(details.parsed, 'contactName')) ? {
-      contactId: contactId || contact?.contact_id || null,
-      name: firstValue(lead, 'contact_name', 'owner_name') || firstValue(details.parsed, 'contactName') || firstValue(contact, 'contact_name', 'name'),
-      phone: firstValue(lead, 'contact_number', 'phone') || firstValue(details.parsed, 'contactNumber') || firstValue(contact, 'phone', 'contact_number', 'mobile', 'wsp_username', 'wsp_number', 'telephone'),
+    contact: contact ? {
+      contactId: contactId || contact.contact_id || null,
+      name: firstValue(contact, 'contact_name', 'name'),
+      phone: firstValue(contact, 'phone', 'contact_number', 'mobile', 'wsp_username', 'wsp_number', 'telephone'),
       email: firstValue(contact, 'email'),
       type: firstValue(contact, 'contact_type'),
     } : null,

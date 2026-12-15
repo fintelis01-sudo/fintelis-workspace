@@ -20,6 +20,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Link, go } from '../lib/router';
 import { Button, Kbd, Logo, ThemeToggle } from './ui';
 import { useAuth } from '../lib/auth';
+import { isRestrictedWorkspaceUser } from '../lib/access';
 import { Magnetic } from './Magnetic';
 import { TextScramble } from './TextScramble';
 
@@ -71,7 +72,7 @@ export const NAV = [
   { to: '/WorkBoard', label: 'Workboard', icon: Workflow },
   { to: '/master-listing', label: 'Master Listing', icon: Table2 },
   { to: '/residences', label: 'Residences', icon: House },
-  { to: '/sheet', label: 'Tracker Sheets', icon: FileText },
+  { to: '/personal-tracker', label: 'Tracker Sheets', icon: FileText },
   { to: '/log-history', label: 'Audit Log', icon: History },
 ];
 
@@ -84,6 +85,7 @@ export function Shell({ route, children }: { route: string; children: React.Reac
   const [palette, setPalette] = useState(false);
   const [menu, setMenu] = useState(false);
   const [leadIntakeOpen, setLeadIntakeOpen] = useState(false);
+  const [actualAdmin, setActualAdmin] = useState(false);
 
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [activities, setActivities] = useState<ActivityEntry[]>([]);
@@ -92,6 +94,24 @@ export function Shell({ route, children }: { route: string; children: React.Reac
 
   const { user, profile, signOut } = useAuth();
   const name = profile?.displayName || user?.displayName || user?.email || 'Account';
+  const restrictedWorkspace = isRestrictedWorkspaceUser(user?.email);
+  const visibleNav = [
+    ...(restrictedWorkspace ? NAV.filter((item) => item.to !== '/personal-tracker') : NAV),
+    ...(actualAdmin ? [{ to: '/admin/users', label: 'User Names', icon: Settings }] : []),
+  ];
+
+  useEffect(() => {
+    let active = true;
+    async function checkAdmin() {
+      if (!user) { setActualAdmin(false); return; }
+      try {
+        const token = await user.getIdTokenResult();
+        if (active) setActualAdmin(token.claims.admin === true);
+      } catch { if (active) setActualAdmin(false); }
+    }
+    void checkAdmin();
+    return () => { active = false; };
+  }, [user]);
 
   const logout = async () => {
     await signOut();
@@ -165,7 +185,7 @@ export function Shell({ route, children }: { route: string; children: React.Reac
           </Magnetic>
 
           <nav className="mx-auto hidden items-center gap-4 md:flex">
-            {NAV.map(({ to, label }) => (
+            {visibleNav.map(({ to, label }) => (
               <Magnetic key={to}>
                 <Link
                   to={to}
@@ -248,7 +268,7 @@ export function Shell({ route, children }: { route: string; children: React.Reac
         </div>
 
         <nav className="no-scrollbar flex gap-4 overflow-x-auto border-t border-white/5 px-4 py-2 md:hidden">
-          {NAV.map(({ to, label }) => (
+          {visibleNav.map(({ to, label }) => (
             <Link
               key={to}
               to={to}
@@ -417,18 +437,18 @@ export function Shell({ route, children }: { route: string; children: React.Reac
       </AnimatePresence>
 
       <AnimatePresence>
-        {palette && <Palette onClose={() => setPalette(false)} onSignOut={logout} />}
+        {palette && <Palette onClose={() => setPalette(false)} onSignOut={logout} items={visibleNav} restrictedWorkspace={restrictedWorkspace} />}
       </AnimatePresence>
     </div>
   );
 }
 
-function Palette({ onClose, onSignOut }: { onClose: () => void; onSignOut: () => void }) {
+function Palette({ onClose, onSignOut, items: navItems, restrictedWorkspace }: { onClose: () => void; onSignOut: () => void; items: typeof NAV; restrictedWorkspace: boolean }) {
   const [q, setQ] = useState('');
 
   const items: { label: string; to?: string; icon: typeof Plus }[] = [
-    ...NAV.map((n) => ({ label: `Go to ${n.label}`, to: n.to, icon: n.icon })),
-    { label: 'Create a new sheet', to: '/sheet', icon: Plus },
+    ...navItems.map((n) => ({ label: `Go to ${n.label}`, to: n.to, icon: n.icon })),
+    ...(!restrictedWorkspace ? [{ label: 'Create a new sheet', to: '/sheet', icon: Plus }] : []),
     { label: 'Sign out', icon: LogOut },
   ].filter((i) => i.label.toLowerCase().includes(q.toLowerCase()));
 

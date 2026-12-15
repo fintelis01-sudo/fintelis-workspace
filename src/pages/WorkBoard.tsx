@@ -1,263 +1,137 @@
-import { useEffect, useMemo, useState } from 'react';
-import {
-  Building2,
-  CalendarDays,
-  ChevronDown,
-  ChevronUp,
-  Clock3,
-  ExternalLink,
-  MapPin,
-  RefreshCw,
-  Users,
-} from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ExternalLink, RefreshCw, X } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 
 const API = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/$/, '');
+// Stage moves are saved in this browser only until the backend can store them.
+const STORE_KEY = 'fintelis:workboard-stages';
 
-type PostedProperty = {
-  id: string;
-  residence: string;
-  location: string;
-  price: string;
-  listingType: 'SALE' | 'RENT' | 'OTHER';
-  listingUrl?: string | null;
-};
+type Stage = 'contacted' | 'confirmed' | 'drafted' | 'posted';
+type Move = { stage: Stage; by: string; at: string; url?: string };
+type Activity = { user_name?: string; residence_name?: string; unit_number?: string; created_at?: unknown };
+type Fields = Record<string, unknown>;
 
-type DraftProperty = {
+type Lead = {
   id: string;
-  title: string;
-  name: string;
-  contact: string;
-  address: string;
-  price: string;
-  builtUp: string;
-  bedrooms: string;
-  bathrooms: string;
-  carPark: string;
-  furnishing: string;
-  status: string;
-  specialRequirements: string;
-};
-
-type ContactedLead = {
-  id: string;
-  name: string;
-  property: string;
-  location: string;
-  update: string;
-  updateType: 'response' | 'follow-up';
-  time: string;
-};
-
-type WorkboardLead = {
-  id: string;
-  leadId?: string | null;
-  residence?: { key?: string; id?: string; name?: string };
+  residence?: { name?: string };
   listing?: string | null;
   status?: string | null;
   remarks?: string | null;
   listingUrl?: string | null;
-  property?: {
-    unitNumber?: string | null;
-    tower?: string | null;
-    type?: string | null;
-    propertyType?: string | null;
-    address?: string | null;
-    builtUp?: string | number | null;
-    bedrooms?: string | number | null;
-    bathrooms?: string | number | null;
-    carparks?: string | number | null;
-    furnishing?: string | null;
-    salePrice?: string | number | null;
-    rentalPrice?: string | number | null;
-    latestUpdate?: string | null;
-  } | null;
-  contact?: {
-    name?: string | null;
-    phone?: string | null;
-    email?: string | null;
-  } | null;
-  propertyDetails?: { raw?: unknown; parsed?: unknown; format?: string };
+  createdByName?: string | null;
+  property?: Fields | null;
+  contact?: { name?: string | null; phone?: string | null; email?: string | null } | null;
+  propertyDetails?: { parsed?: unknown };
 };
 
-type WorkboardSnapshot = {
-  generatedAt: string;
-  counts: { residences: number; leads: number; linkedUnits: number; unresolvedUnits: number };
-  leads: WorkboardLead[];
-  workflowMapping?: { configured?: boolean; message?: string };
-};
+const COLUMNS: { stage: Stage; title: string; note: string; dot: string }[] = [
+  { stage: 'contacted', title: 'Contacted', note: 'Details still incomplete', dot: 'bg-sky-400' },
+  { stage: 'confirmed', title: 'Confirmed Lead', note: 'All property details filled', dot: 'bg-amber-400' },
+  { stage: 'drafted', title: 'Drafted', note: 'Ready to post', dot: 'bg-violet-400' },
+  { stage: 'posted', title: 'Posted on PropertyGuru', note: 'Live listings', dot: 'bg-brand-emerald' },
+];
 
-function textValue(value: unknown, fallback = '—'): string {
-  if (value === undefined || value === null || String(value).trim() === '') return fallback;
-  return String(value).trim();
-}
+const text = (v: unknown) => (v === undefined || v === null ? '' : String(v).trim());
 
-function listingKind(listing: unknown): 'SALE' | 'RENT' | 'OTHER' {
-  const value = textValue(listing, '').toUpperCase();
-  if (value.includes('RENT')) return 'RENT';
-  if (value.includes('SALE')) return 'SALE';
-  return 'OTHER';
-}
-
-// Only source records explicitly labelled Posted/Published/Live enter this column.
-function isPostedLead(lead: WorkboardLead): boolean {
-  return ['posted', 'published', 'live'].includes(textValue(lead.status, '').trim().toLowerCase());
-}
-
-function leadPrice(lead: WorkboardLead): string {
-  const property = lead.property;
-  const parsed = lead.propertyDetails?.parsed as Record<string, unknown> | null | undefined;
-  const intake = parsed && typeof parsed === 'object' && parsed.propertyDetails && typeof parsed.propertyDetails === 'object'
-    ? parsed.propertyDetails as Record<string, unknown>
-    : parsed;
-  const kind = listingKind(lead.listing);
-  const sale = textValue(property?.salePrice || intake?.sell_price, '');
-  const rent = textValue(property?.rentalPrice || intake?.rent_price, '');
-  if (kind === 'RENT' && rent) return `RM ${rent} / month`;
-  if (kind === 'SALE' && sale) return `RM ${sale}`;
-  if (sale && rent) return `Sale RM ${sale} · Rent RM ${rent}/month`;
-  if (sale) return `RM ${sale}`;
-  if (rent) return `RM ${rent} / month`;
-  return 'Price not stated';
-}
-
-function leadAddress(lead: WorkboardLead): string {
-  const property = lead.property;
-  const parsed = lead.propertyDetails?.parsed as Record<string, unknown> | null | undefined;
-  const intake = parsed && typeof parsed === 'object' && parsed.propertyDetails && typeof parsed.propertyDetails === 'object'
-    ? parsed.propertyDetails as Record<string, unknown>
-    : parsed;
-  if (property?.address || intake?.address) return String(property?.address || intake?.address);
-  const parts = [property?.tower || intake?.tower, property?.unitNumber, lead.residence?.name].filter(Boolean);
-  return parts.length ? parts.join(', ') : textValue(lead.residence?.name);
-}
-
-function toPostedProperty(lead: WorkboardLead): PostedProperty {
-  const property = lead.property;
-  const unitLabel = [property?.tower, property?.unitNumber, property?.type].filter(Boolean).join(' · ');
+// Every item here must be filled before a lead counts as Confirmed.
+function details(lead: Lead) {
+  const p = (lead.property || {}) as Fields;
+  const parsed = (lead.propertyDetails?.parsed || {}) as Fields;
+  const i = (parsed.propertyDetails || parsed) as Fields;
+  const unit = text(p.unitNumber);
+  const rent = text(p.rentalPrice || i.rent_price);
+  const sale = text(p.salePrice || i.sell_price);
+  const kind = text(lead.listing).toUpperCase();
+  const price = [
+    sale && !(kind === 'RENT') ? `RM ${sale}` : '',
+    rent && !(kind === 'SALE') ? `RM ${rent}/month` : '',
+  ].filter(Boolean).join(' · ');
   return {
-    id: lead.id,
-    residence: unitLabel || textValue(lead.residence?.name, 'Property listing'),
-    location: leadAddress(lead),
-    price: leadPrice(lead),
-    listingType: listingKind(lead.listing),
-    listingUrl: lead.listingUrl || null,
+    unit,
+    residence: text(lead.residence?.name),
+    values: {
+      'Owner name': text(lead.contact?.name),
+      'Contact': text(lead.contact?.phone || lead.contact?.email),
+      'Address': text(p.address || i.address) || (unit ? `${unit}, ${text(lead.residence?.name)}` : ''),
+      'Price': price,
+      'Built-up (sqft)': text(p.builtUp || i.built_up),
+      'Bedrooms': text(p.bedrooms || i.bedrooms),
+      'Bathrooms': text(p.bathrooms || i.bathrooms),
+      'Car park': text(p.carparks || i.carparks),
+      'Furnishing': text(p.furnishing || i.furnishing),
+    } as Record<string, string>,
   };
 }
 
-function toDraftProperty(lead: WorkboardLead): DraftProperty {
-  const property = lead.property;
-  const parsed = lead.propertyDetails?.parsed as Record<string, unknown> | null | undefined;
-  const rawDetails = lead.propertyDetails?.raw;
-  const intakeDetails = parsed && typeof parsed === 'object'
-    ? ((parsed.propertyDetails && typeof parsed.propertyDetails === 'object') ? parsed.propertyDetails as Record<string, unknown> : parsed)
-    : null;
-  const special = lead.remarks
-    || (parsed && typeof parsed === 'object'
-      ? parsed.specialRequirements || parsed.special_requirements || parsed.requirements || parsed.remarks
-      : null)
-    || (typeof rawDetails === 'string' ? rawDetails : null);
-  const listing = textValue(lead.listing, 'PROPERTY').toUpperCase();
-  const residence = textValue(lead.residence?.name, 'Residence not stated');
-  const unit = textValue(property?.unitNumber, '');
-  return {
-    id: lead.id,
-    title: `${listing} · ${residence}${unit ? ` · ${unit}` : ''}`,
-    name: textValue(lead.contact?.name),
-    contact: textValue(lead.contact?.phone || lead.contact?.email),
-    address: leadAddress(lead),
-    price: leadPrice(lead),
-    builtUp: (property?.builtUp || intakeDetails?.built_up) ? `${String(property?.builtUp || intakeDetails?.built_up)} sqft` : '—',
-    bedrooms: textValue(property?.bedrooms || intakeDetails?.bedrooms),
-    bathrooms: textValue(property?.bathrooms || intakeDetails?.bathrooms),
-    carPark: textValue(property?.carparks || intakeDetails?.carparks),
-    furnishing: textValue(property?.furnishing || intakeDetails?.furnishing),
-    status: textValue(lead.status, 'Status not stated'),
-    specialRequirements: textValue(special),
-  };
+function stageOf(lead: Lead, move?: Move): Stage {
+  if (['posted', 'published', 'live'].includes(text(lead.status).toLowerCase())) return 'posted';
+  if (move) return move.stage;
+  if (text(lead.status).toLowerCase() === 'drafted') return 'drafted';
+  return Object.values(details(lead).values).every(Boolean) ? 'confirmed' : 'contacted';
 }
 
-function mytDate() {
-  return new Intl.DateTimeFormat('en-MY', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'Asia/Kuala_Lumpur',
-  }).format(new Date());
+function readMoves(): Record<string, Move> {
+  try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{}'); } catch { return {}; }
 }
 
-function DetailLine({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
+function isGuruUrl(value: string) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && /(^|\.)propertyguru\.com(\.my)?$/.test(url.hostname);
+  } catch { return false; }
+}
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-4 border-b border-brand-light/[0.07] py-2.5 last:border-0">
-      <span className="shrink-0 text-xs font-medium text-brand-light/45">{label}</span>
-      <span className={`text-right text-sm ${strong ? 'font-semibold text-brand-light' : 'font-medium text-brand-light/80'}`}>{value}</span>
-    </div>
-  );
-}
-
-function ColumnHeader({
-  number,
-  title,
-  count,
-  accent,
-  note,
-}: {
-  number: string;
-  title: string;
-  count: number;
-  accent: string;
-  note: string;
-}) {
-  return (
-    <div className="mb-4 flex items-start justify-between gap-3 px-1">
-      <div>
-        <div className="flex items-center gap-2">
-          <span className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold ${accent}`}>{number}</span>
-          <h2 className="text-base font-semibold tracking-tight text-brand-light">{title}</h2>
+    <div className="fixed inset-0 z-[90] flex items-end justify-center bg-black/45 p-0 backdrop-blur-md sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-modal="true" aria-label={title} className="max-h-[88vh] w-full max-w-md overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-brand-light/15 bg-brand-dark/80 p-5 shadow-2xl backdrop-blur-2xl">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="text-base font-semibold">{title}</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded-full p-2 text-brand-light/50 hover:bg-brand-light/10"><X size={16} /></button>
         </div>
-        <p className="mt-1.5 pl-9 text-xs text-brand-light/40">{note}</p>
+        {children}
       </div>
-      <span className="min-w-9 rounded-full border border-brand-light/10 bg-brand-light/[0.04] px-3 py-1.5 text-center text-sm font-semibold tabular-nums text-brand-light/80">{String(count).padStart(2, '0')}</span>
     </div>
   );
 }
 
 export function WorkBoard() {
-  const { user } = useAuth();
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [showAllPosted, setShowAllPosted] = useState(false);
-  const [showAllContacted, setShowAllContacted] = useState(true);
-  const [snapshot, setSnapshot] = useState<WorkboardSnapshot | null>(null);
+  const { user, profile } = useAuth();
+  const me = profile?.displayName || user?.displayName || user?.email || 'Unknown user';
+  const [leads, setLeads] = useState<Lead[]>([]);
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [moves, setMoves] = useState<Record<string, Move>>(readMoves);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const today = useMemo(() => mytDate(), []);
+  const [viewing, setViewing] = useState<Lead | null>(null);
+  const [linking, setLinking] = useState<Lead | null>(null);
+  const [url, setUrl] = useState('');
+  const [tab, setTab] = useState<Stage>('contacted');
 
   async function loadWorkboard() {
-    if (!user) {
-      setSnapshot(null);
-      setLoading(false);
-      setError('Please sign in to view the Workboard.');
-      return;
-    }
+    if (!user) { setLeads([]); setLoading(false); setError('Please sign in to view the Workboard.'); return; }
     setLoading(true);
     setError('');
     try {
       const token = await user.getIdToken();
-      const response = await fetch(`${API}/api/gateway/v1/workboard`, {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: 'no-store',
-      });
+      const options: RequestInit = { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' };
+      const response = await fetch(`${API}/api/gateway/v1/workboard`, options);
       const body = await response.json();
       if (!response.ok) {
-        const detail = Array.isArray(body.details) && body.details.length
-          ? ` ${body.details.map((item: { residence?: string; message?: string }) => `${item.residence || 'Residence'}: ${item.message || 'Load failed'}`).join(' | ')}`
+        const detail = Array.isArray(body.details)
+          ? body.details.map((d: { residence?: string; message?: string }) => `${d.residence || 'Residence'}: ${d.message || 'Load failed'}`).join(' | ')
           : '';
-        throw new Error(`${body.error || 'Unable to load Workboard data.'}${detail}`);
+        throw new Error(`${body.error || 'Unable to load Workboard data.'} ${detail}`);
       }
-      setSnapshot(body as WorkboardSnapshot);
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Unable to load Workboard data.');
-      setSnapshot(null);
+      setLeads(body.leads || []);
+      // Names are a bonus: the board still loads if history fails.
+      fetch(`${API}/api/gateway/v1/activity/history`, options)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((b) => setActivities(Array.isArray(b?.entries) ? b.entries : []))
+        .catch(() => setActivities([]));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to load Workboard data.');
+      setLeads([]);
     } finally {
       setLoading(false);
     }
@@ -270,208 +144,136 @@ export function WorkBoard() {
     return () => window.removeEventListener('fintelis:workboard-refresh', refresh);
   }, [user]);
 
-  const sourceLeads = snapshot?.leads || [];
-  const postedProperties = useMemo(
-    () => sourceLeads.filter(isPostedLead).map(toPostedProperty),
-    [sourceLeads],
-  );
-  const draftedProperties = useMemo(
-    () => sourceLeads.filter((lead) => !isPostedLead(lead)).map(toDraftProperty),
-    [sourceLeads],
-  );
-  // The user's exact Contacted Today / no-reply qualification rule is still pending.
-  // Keep this empty rather than displaying misleading sample or guessed records.
-  const contactedLeads: ContactedLead[] = [];
+  function save(next: Record<string, Move>) {
+    setMoves(next);
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(next)); } catch { setError('This browser could not save the change.'); }
+  }
 
-  const toggle = (id: string) => setExpanded((current) => current === id ? null : id);
+  const move = (id: string, stage: Stage, link?: string) =>
+    save({ ...moves, [id]: { stage, by: me, at: new Date().toISOString(), url: link ?? moves[id]?.url } });
+
+  const undo = (id: string) => {
+    const next = { ...moves };
+    delete next[id];
+    save(next);
+  };
+
+  function person(lead: Lead) {
+    const moved = moves[lead.id];
+    if (moved) return { label: 'Moved by', name: moved.by };
+    if (lead.createdByName) return { label: 'Created by', name: lead.createdByName };
+    const d = details(lead);
+    const entry = activities.find((a) => d.unit && text(a.unit_number) === d.unit && text(a.residence_name) === d.residence);
+    return entry?.user_name ? { label: 'Last activity by', name: entry.user_name } : { label: 'Created by', name: 'Not recorded' };
+  }
+
+  function card(lead: Lead, stage: Stage) {
+    const d = details(lead);
+    const missing = Object.keys(d.values).filter((k) => !d.values[k]);
+    const who = person(lead);
+    const link = moves[lead.id]?.url || lead.listingUrl || '';
+
+    return (
+      <article key={lead.id} className="flex min-h-[200px] w-full flex-col md:landscape:aspect-square overflow-hidden rounded-2xl border border-brand-light/10 bg-brand-slate/75 p-3.5 transition-colors hover:border-brand-emerald/30">
+        <button type="button" onClick={() => setViewing(lead)} title="View details" className="min-h-0 flex-1 overflow-hidden text-left">
+          <h3 className="truncate text-base font-semibold">{d.unit ? `Unit ${d.unit}` : 'Unit not stated'}</h3>
+          <p className="truncate text-xs text-brand-light/50">{d.residence || 'Residence not stated'}</p>
+          <p className="mt-2 truncate text-lg font-semibold tabular-nums">{d.values.Price || 'Price not stated'}</p>
+          <p className="truncate text-xs text-brand-light/60">{d.values['Owner name'] || 'No owner name'} · {d.values.Contact || 'No contact'}</p>
+          {stage === 'contacted' && missing.length > 0 && <p className="mt-2 line-clamp-2 text-[11px] text-amber-400">Missing: {missing.join(', ')}</p>}
+        </button>
+
+        <div className="mt-2 flex items-center gap-2 rounded-xl bg-brand-light/[0.05] px-2.5 py-2">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-emerald/20 text-xs font-bold text-brand-emerald">{who.name[0]?.toUpperCase()}</span>
+          <div className="min-w-0">
+            <p className="text-[10px] leading-tight text-brand-light/45">{who.label}</p>
+            <p className="truncate text-xs font-semibold" title={who.name}>{who.name}</p>
+          </div>
+          {moves[lead.id] && <button type="button" onClick={() => undo(lead.id)} className="ml-auto text-[10px] text-brand-light/40 underline hover:text-brand-light">Undo</button>}
+        </div>
+
+        {(stage === 'confirmed' || stage === 'drafted') && (
+          <label className="mt-2 flex h-11 cursor-pointer items-center md:h-9 gap-2 text-xs font-medium text-brand-light/75">
+            <input type="checkbox" checked={false} onChange={() => (stage === 'confirmed' ? move(lead.id, 'drafted') : (setUrl(link), setLinking(lead)))} className="h-4 w-4 accent-brand-emerald" />
+            {stage === 'confirmed' ? 'Mark as drafted' : 'Mark as posted'}
+          </label>
+        )}
+        {stage === 'posted' && (link && /^https?:\/\//.test(link)
+          ? <a href={link} target="_blank" rel="noreferrer" className="mt-2 flex h-11 items-center justify-center gap-2 rounded-xl bg-brand-emerald md:h-9 text-xs font-semibold text-brand-dark hover:brightness-110">Open on PropertyGuru <ExternalLink size={13} /></a>
+          : <button type="button" onClick={() => { setUrl(''); setLinking(lead); }} className="mt-2 h-11 rounded-xl border border-brand-emerald/30 md:h-9 text-xs font-semibold text-brand-emerald">Add PropertyGuru link</button>)}
+      </article>
+    );
+  }
+
+  const inStage = (stage: Stage) => leads.filter((l) => stageOf(l, moves[l.id]) === stage);
 
   return (
-    <main className="min-h-full bg-brand-dark px-4 pb-12 pt-7 text-brand-light sm:px-6 lg:px-8">
+    <main className="min-h-full bg-brand-dark px-3 pb-10 pt-5 text-brand-light sm:px-6 sm:pt-7 lg:px-8">
       <div className="mx-auto max-w-[1720px]">
-        <header className="mb-7 flex flex-col justify-between gap-5 xl:flex-row xl:items-end">
+        <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <div className="mb-3 flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-2 rounded-full border border-brand-emerald/25 bg-brand-emerald/10 px-3 py-1.5 text-xs font-semibold text-brand-emerald">
-                <span className="h-2 w-2 rounded-full bg-brand-emerald" />
-                Live data
-              </span>
-              <span className="rounded-full border border-brand-light/10 px-3 py-1.5 text-xs text-brand-light/50">Google Sheets · Read only</span>
-            </div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand-light/40">Property operations · Live overview</p>
-            <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight sm:text-4xl">Workboard</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-brand-light/50">
-              A clear view of property listings moving through your team's daily workflow.
-            </p>
+            <h1 className="font-display text-3xl font-semibold tracking-tight">Workboard</h1>
+            <p className="mt-1 text-sm text-brand-light/50">Contacted → Confirmed → Drafted → Posted (right to left). Stage moves are saved on this device only.</p>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex h-11 items-center gap-2 rounded-xl border border-brand-light/10 bg-brand-slate/50 px-3.5 text-sm text-brand-light/75">
-              <CalendarDays size={16} className="text-brand-emerald" />
-              <span className="font-semibold tabular-nums">{today}</span>
-            </div>
-            <div className="flex h-11 items-center gap-2 rounded-xl border border-brand-light/10 bg-brand-slate/50 px-3.5 text-xs text-brand-light/55">
-              <Clock3 size={15} />
-              Malaysia Time (MYT)
-            </div>
-            <button type="button" onClick={() => void loadWorkboard()} disabled={loading} className="inline-flex h-11 items-center gap-2 rounded-xl border border-brand-light/10 px-4 text-xs font-semibold text-brand-light/75 transition-colors hover:border-brand-emerald/30 hover:text-brand-emerald disabled:opacity-40">
-              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-              {loading ? 'Loading…' : 'Refresh'}
-            </button>
-          </div>
+          <button type="button" onClick={() => void loadWorkboard()} disabled={loading} className="inline-flex h-10 items-center gap-2 rounded-full border border-brand-light/10 px-4 text-xs font-semibold hover:border-brand-emerald/30 disabled:opacity-40">
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {loading ? 'Loading…' : 'Refresh'}
+          </button>
         </header>
 
-        <section className="mb-8 grid gap-3 sm:grid-cols-3">
-          <div className="rounded-2xl border border-brand-light/10 bg-brand-slate/45 p-4 sm:p-5">
-            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-brand-light/45">Posted</p>
-            <div className="mt-2 flex items-end justify-between">
-              <p className="font-display text-4xl font-semibold tabular-nums">{String(postedProperties.length).padStart(2, '0')}</p>
-              <span className="rounded-lg bg-brand-emerald/10 px-2.5 py-1.5 text-xs font-medium text-brand-emerald">Published</span>
-            </div>
-          </div>
-          <div className="rounded-2xl border border-brand-light/10 bg-brand-slate/45 p-4 sm:p-5">
-            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-brand-light/45">Drafted</p>
-            <div className="mt-2 flex items-end justify-between">
-              <p className="font-display text-4xl font-semibold tabular-nums">{String(draftedProperties.length).padStart(2, '0')}</p>
-              <span className="rounded-lg bg-amber-400/10 px-2.5 py-1.5 text-xs font-medium text-amber-300">In preparation</span>
-            </div>
-          </div>
-          <div className="rounded-2xl border border-brand-light/10 bg-brand-slate/45 p-4 sm:p-5">
-            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-brand-light/45">Contacted today</p>
-            <div className="mt-2 flex items-end justify-between">
-              <p className="font-display text-4xl font-semibold tabular-nums">{String(contactedLeads.length).padStart(2, '0')}</p>
-              <span className="rounded-lg bg-sky-400/10 px-2.5 py-1.5 text-xs font-medium text-sky-300">Today · MYT</span>
-            </div>
-          </div>
-        </section>
+        {error && <div role="alert" className="mb-4 rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-xs text-red-300">{error}</div>}
 
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold">Property pipeline</h2>
-            <p className="mt-1 text-xs text-brand-light/40">3 stages · Select a card to view more information</p>
-          </div>
-          <span className="hidden rounded-lg border border-brand-light/10 px-3 py-2 text-xs text-brand-light/45 sm:inline-flex">{snapshot ? `${snapshot.counts.leads} source leads · ${snapshot.counts.residences} residences` : 'Waiting for data'}</span>
+        {/* Phones: one stage at a time, contacted on the right */}
+        <div role="tablist" className="mb-3 flex gap-2 overflow-x-auto pb-1 [direction:rtl] md:hidden">
+          {COLUMNS.map((column) => (
+            <button key={column.stage} type="button" role="tab" aria-selected={tab === column.stage} onClick={() => setTab(column.stage)} className={`flex h-10 shrink-0 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold [direction:ltr] ${tab === column.stage ? 'border-brand-emerald/40 bg-brand-emerald/15 text-brand-emerald' : 'border-brand-light/10 text-brand-light/60'}`}>
+              <span className={`h-2 w-2 rounded-full ${column.dot}`} />{column.title}
+              <span className="tabular-nums opacity-70">{inStage(column.stage).length}</span>
+            </button>
+          ))}
         </div>
 
-        {error && <div role="alert" className="mb-4 rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-xs leading-5 text-red-300">{error}</div>}
-
-        <div className="grid items-start gap-5 xl:grid-cols-3">
-          {/* POSTED */}
-          <section className="min-w-0 rounded-2xl border border-brand-light/10 bg-brand-slate/25 p-3.5 sm:p-4">
-            <ColumnHeader number="01" title="Posted" count={postedProperties.length} accent="bg-brand-emerald/15 text-brand-emerald" note="Published properties" />
-
-            <div className="space-y-3">
-              {loading ? <p className="rounded-xl border border-dashed border-brand-light/10 p-5 text-center text-xs text-brand-light/40">Loading published properties…</p> : postedProperties.length === 0 ? <p className="rounded-xl border border-dashed border-brand-light/10 p-5 text-center text-xs leading-5 text-brand-light/40">No lead records are explicitly marked Posted, Published or Live yet.</p> : (showAllPosted ? postedProperties : postedProperties.slice(0, 2)).map((property) => (
-                <article key={property.id} className="rounded-xl border border-brand-light/10 bg-brand-slate/75 p-4 transition-colors hover:border-brand-emerald/25">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h3 className="text-base font-semibold leading-snug">{property.residence}</h3>
-                      <p className="mt-1 flex items-center gap-1.5 text-xs text-brand-light/45"><MapPin size={13} />{property.location}</p>
-                    </div>
-                    <span className="shrink-0 rounded-md bg-brand-emerald/10 px-2 py-1 text-[10px] font-bold tracking-wide text-brand-emerald">PUBLISHED</span>
+        {/* Tablet and desktop: right to left, contacted on the right, posted on the left */}
+        <div className="grid items-start gap-3 md:grid-cols-2 md:[direction:rtl] xl:grid-cols-4">
+          {COLUMNS.map((column) => {
+            const items = inStage(column.stage);
+            return (
+              <section key={column.stage} className={`min-w-0 rounded-2xl border border-brand-light/10 bg-brand-slate/25 p-2.5 [direction:ltr] md:block ${tab === column.stage ? 'block' : 'hidden'}`}>
+                <div className="mb-3 flex items-center justify-between gap-2 px-1 pt-1">
+                  <div className="min-w-0">
+                    <h2 className="flex items-center gap-2 text-sm font-semibold"><span className={`h-2 w-2 shrink-0 rounded-full ${column.dot}`} />{column.title}</h2>
+                    <p className="mt-0.5 text-[11px] text-brand-light/40">{column.note}</p>
                   </div>
-                  <p className="mt-4 text-xl font-semibold tabular-nums">{property.price}</p>
-                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-brand-light/[0.07] pt-3">
-                    <span className="text-xs text-brand-light/40">{property.listingType === 'SALE' ? 'For sale' : property.listingType === 'RENT' ? 'For rent' : 'Listing type not stated'}</span>
-                    {property.listingUrl ? <a href={property.listingUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center gap-2 rounded-lg border border-brand-emerald/25 px-3 text-xs font-semibold text-brand-emerald hover:bg-brand-emerald/10">PropertyGuru <ExternalLink size={13} /></a> : <button type="button" disabled title="No PropertyGuru URL is stored on this source record" className="inline-flex h-9 items-center gap-2 rounded-lg border border-brand-light/10 px-3 text-xs font-semibold text-brand-light/35">PropertyGuru <ExternalLink size={13} /></button>}
-                  </div>
-                </article>
-              ))}
-              {postedProperties.length > 2 && <button type="button" onClick={() => setShowAllPosted((value) => !value)} className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-brand-light/15 px-3 py-3 text-xs font-semibold text-brand-light/55 transition-colors hover:border-brand-emerald/30 hover:text-brand-emerald">
-                {showAllPosted ? 'Show fewer properties' : `+ ${postedProperties.length - 2} more properties`}
-                {showAllPosted ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              </button>}
-            </div>
-          </section>
-
-          {/* LEAD / DRAFTED */}
-          <section className="min-w-0 rounded-2xl border border-brand-light/10 bg-brand-slate/25 p-3.5 sm:p-4">
-            <ColumnHeader number="02" title="Lead / Drafted" count={draftedProperties.length} accent="bg-amber-400/15 text-amber-300" note="Properties being prepared" />
-
-            <div className="space-y-3">
-              {loading ? <p className="rounded-xl border border-dashed border-brand-light/10 p-5 text-center text-xs text-brand-light/40">Loading source leads…</p> : draftedProperties.length === 0 ? <p className="rounded-xl border border-dashed border-brand-light/10 p-5 text-center text-xs leading-5 text-brand-light/40">No remaining source leads to display.</p> : draftedProperties.map((property) => {
-                const isOpen = expanded === property.id;
-                return (
-                  <article key={property.id} className={`overflow-hidden rounded-xl border bg-brand-slate/75 transition-colors ${isOpen ? 'border-amber-300/30' : 'border-brand-light/10 hover:border-amber-300/20'}`}>
-                    <button type="button" onClick={() => toggle(property.id)} aria-expanded={isOpen} className="flex w-full items-center justify-between gap-3 p-4 text-left">
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.13em] text-amber-300">{property.status}</p>
-                        <h3 className="mt-1 text-base font-semibold leading-snug">{property.title}</h3>
-                        <p className="mt-1 truncate text-xs text-brand-light/45">{property.address} · {property.price}</p>
-                      </div>
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-brand-light/10 text-brand-light/55">
-                        {isOpen ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
-                      </span>
-                    </button>
-                    {isOpen && (
-                      <div className="border-t border-brand-light/[0.08] px-4 pb-4 pt-3">
-                        <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-brand-light/65">
-                          <Building2 size={14} className="text-amber-300" />
-                          Property details
-                        </div>
-                        <div className="rounded-lg border border-brand-light/[0.08] bg-brand-dark/35 px-3">
-                          <DetailLine label="NAME" value={property.name} />
-                          <DetailLine label="CONTACT" value={property.contact} />
-                          <DetailLine label="ADDRESS" value={property.address} />
-                          <DetailLine label="PRICE" value={property.price} strong />
-                          <DetailLine label="BUILT-UP" value={property.builtUp} />
-                          <DetailLine label="BEDROOM / BATHROOM" value={`${property.bedrooms} / ${property.bathrooms}`} />
-                          <DetailLine label="CAR PARK" value={property.carPark} />
-                          <DetailLine label="FURNISHING" value={property.furnishing} />
-                          <DetailLine label="STATUS" value={property.status} />
-                          <DetailLine label="SPECIAL REQUIREMENTS" value={property.specialRequirements} />
-                        </div>
-                        <p className="mt-3 text-[10px] text-brand-light/35">Source: {property.id}</p>
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* CONTACTED */}
-          <section className="min-w-0 rounded-2xl border border-brand-light/10 bg-brand-slate/25 p-3.5 sm:p-4">
-            <ColumnHeader number="03" title="Contacted" count={contactedLeads.length} accent="bg-sky-400/15 text-sky-300" note="Today's qualifying leads · MYT" />
-            <div className="mb-3 flex items-center justify-between rounded-lg border border-sky-300/15 bg-sky-300/[0.06] px-3 py-2.5">
-              <div>
-                <p className="text-xs font-semibold text-sky-200">Today's leads</p>
-                <p className="mt-0.5 text-[11px] text-brand-light/40">{today} · Malaysia Time</p>
-              </div>
-              <Users size={17} className="text-sky-300" />
-            </div>
-
-            <div className="space-y-3">
-              {!snapshot || loading ? <p className="rounded-xl border border-dashed border-brand-light/10 p-5 text-center text-xs text-brand-light/40">{loading ? 'Loading activity…' : 'Waiting for source data.'}</p> : <p className="rounded-xl border border-dashed border-sky-300/20 bg-sky-300/[0.04] p-5 text-center text-xs leading-5 text-brand-light/50">Contacted Today is not counted yet. The exact qualification and no-reply exclusion rules must be confirmed before activity records are shown here.</p>}
-              {(showAllContacted ? contactedLeads : contactedLeads.slice(0, 3)).map((lead) => (
-                <article key={lead.id} className="rounded-xl border border-brand-light/10 bg-brand-slate/75 p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h3 className="text-base font-semibold">{lead.name}</h3>
-                      <p className="mt-1 text-sm text-brand-light/65">{lead.property}</p>
-                      <p className="mt-0.5 flex items-center gap-1.5 text-xs text-brand-light/40"><MapPin size={12} />{lead.location}</p>
-                    </div>
-                    <span className="shrink-0 text-xs tabular-nums text-brand-light/35">{lead.time}</span>
-                  </div>
-                  <div className="mt-3 flex items-center gap-2 border-t border-brand-light/[0.07] pt-3">
-                    <span className={`h-2 w-2 rounded-full ${lead.updateType === 'response' ? 'bg-brand-emerald' : 'bg-sky-300'}`} />
-                    <span className={`text-xs font-semibold ${lead.updateType === 'response' ? 'text-brand-emerald' : 'text-sky-200'}`}>{lead.updateType === 'response' ? 'Has response' : 'Follow-up data'}</span>
-                  </div>
-                  <p className="mt-2 text-xs leading-5 text-brand-light/55">{lead.update}</p>
-                </article>
-              ))}
-              {contactedLeads.length > 3 && <button type="button" onClick={() => setShowAllContacted((value) => !value)} className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-brand-light/15 px-3 py-3 text-xs font-semibold text-brand-light/55 transition-colors hover:border-sky-300/30 hover:text-sky-200">
-                {showAllContacted ? 'Show fewer leads' : `Show all ${contactedLeads.length} leads`}
-                {showAllContacted ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              </button>}
-            </div>
-          </section>
+                  <span className="rounded-full border border-brand-light/10 px-2.5 py-1 text-xs font-semibold tabular-nums">{items.length}</span>
+                </div>
+                <div className="space-y-2.5 md:max-h-[calc(100vh-240px)] overflow-y-auto">
+                  {items.length ? items.map((lead) => <div key={lead.id}>{card(lead, column.stage)}</div>) : <p className="rounded-xl border border-dashed border-brand-light/10 p-5 text-center text-xs text-brand-light/40">{loading ? 'Loading…' : 'No leads here.'}</p>}
+                </div>
+              </section>
+            );
+          })}
         </div>
-
-        <footer className="mt-7 flex flex-col gap-2 border-t border-brand-light/10 pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-brand-light/40">Live property lead data is read from the connected residence spreadsheets. PropertyGuru links appear only when a source URL is available.</p>
-          <p className="text-[11px] text-brand-light/30">Fintelis Workspace · Workboard</p>
-        </footer>
       </div>
+
+      {viewing && (
+        <Modal title={`${details(viewing).residence} · ${details(viewing).unit}`} onClose={() => setViewing(null)}>
+          {[...Object.entries(details(viewing).values), ['Status', text(viewing.status)], ['Remarks', text(viewing.remarks)]].map(([label, value]) => (
+            <div key={label} className="flex justify-between gap-4 border-b border-brand-light/[0.07] py-2 text-sm last:border-0">
+              <span className="text-brand-light/45">{label}</span>
+              <span className="text-right">{value || '—'}</span>
+            </div>
+          ))}
+        </Modal>
+      )}
+
+      {linking && (
+        <Modal title="Add PropertyGuru link" onClose={() => setLinking(null)}>
+          <form onSubmit={(e) => { e.preventDefault(); if (!isGuruUrl(url.trim())) return; move(linking.id, 'posted', url.trim()); setLinking(null); }}>
+            <input autoFocus type="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.propertyguru.com.my/…" className="h-11 w-full rounded-xl border border-brand-light/15 bg-brand-light/[0.05] px-3 text-sm outline-none focus:border-brand-emerald/70" />
+            {url && !isGuruUrl(url.trim()) && <p className="mt-2 text-xs text-red-300">Enter an https PropertyGuru link.</p>}
+            <button type="submit" disabled={!isGuruUrl(url.trim())} className="mt-4 h-11 w-full rounded-full bg-brand-emerald text-sm font-semibold text-brand-dark disabled:opacity-40">Move to Posted</button>
+          </form>
+        </Modal>
+      )}
     </main>
   );
 }

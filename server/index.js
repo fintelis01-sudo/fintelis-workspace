@@ -59,6 +59,22 @@ async function requireAuth(req, res, next) {
   }
 }
 
+// These accounts use a limited workspace shell. This is a feature restriction only;
+// it does not modify their Firebase role, approval status, or account status.
+const RESTRICTED_WORKSPACE_EMAILS = new Set([
+  'loges6888@gmail.com',
+  'sarasarash76@gmail.com',
+  'baskar6399@gmail.com',
+]);
+
+function requireFullTrackerAccess(req, res, next) {
+  const email = String(req.authUser?.email || '').trim().toLowerCase();
+  if (RESTRICTED_WORKSPACE_EMAILS.has(email)) {
+    return res.status(403).json({ error: 'Personal Tracker is not available for this workspace account.' });
+  }
+  return next();
+}
+
 // Verify Firebase admin custom claim.
 async function requireAdmin(req, res, next) {
   try {
@@ -304,8 +320,6 @@ app.get('/api/gateway/v1/workboard', requireAuth, async (_req, res) => {
     });
   }
 });
-
-
 
 // QUICK LEAD / FOLLOW-UP INTAKE
 app.post('/api/gateway/v1/leads/intake', requireAuth, async (req, res) => {
@@ -613,7 +627,7 @@ app.post('/api/gateway/v1/activity/logout', requireAuth, async (req, res) => {
 
 // Submit a follow-up: updates the unit's sheet row, then writes the shared
 // comment, the activity history and the personal tracker in one batch.
-app.post('/api/gateway/v1/activity/follow-up', requireAuth, async (req, res) => {
+app.post('/api/gateway/v1/activity/follow-up', requireAuth, requireFullTrackerAccess, async (req, res) => {
   try {
     const residenceKey = String(req.body?.residenceKey || '').trim();
     const residenceName = String(req.body?.residenceName || residenceKey).trim();
@@ -743,7 +757,7 @@ app.post('/api/gateway/v1/activity/follow-up', requireAuth, async (req, res) => 
 // Start a follow-up: adds the unit to the signed-in agent's Personal Tracker
 // without a comment. Safe to call repeatedly; an existing entry keeps its
 // lead_status and comment history.
-app.post('/api/gateway/v1/activity/follow-up/start', requireAuth, async (req, res) => {
+app.post('/api/gateway/v1/activity/follow-up/start', requireAuth, requireFullTrackerAccess, async (req, res) => {
   try {
     const residenceKey = String(req.body?.residenceKey || '').trim();
     const residenceName = String(req.body?.residenceName || residenceKey).trim();
@@ -838,7 +852,7 @@ app.get('/api/gateway/v1/activity/follow-up/comments', requireAuth, async (req, 
 });
 
 // The signed-in agent's personal tracker.
-app.get('/api/gateway/v1/personal-tracker', requireAuth, async (req, res) => {
+app.get('/api/gateway/v1/personal-tracker', requireAuth, requireFullTrackerAccess, async (req, res) => {
   try {
     const snapshot = await db.collection('personal_trackers')
       .where('user_id', '==', req.authUser.uid)

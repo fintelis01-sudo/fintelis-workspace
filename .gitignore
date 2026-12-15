@@ -46,3 +46,5 @@ Thumbs.db
 # Local inspection and backup files
 ResidenceViewerOLD.backup.txt
 firebase-config-inspect.txt
+
+folder-content-paths.txt

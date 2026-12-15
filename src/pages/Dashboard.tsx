@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 
 import { useAuth } from '../lib/auth';
+import { isRestrictedWorkspaceUser } from '../lib/access';
 import { Link } from '../lib/router';
 import { Eyebrow } from '../components/ui';
 import { Ticker } from '../components/Ticker';
@@ -294,6 +295,7 @@ function ToolTile({ item, trailing }: { item: Destination; trailing: ReactNode }
 
 export function Dashboard() {
   const { profile, user } = useAuth();
+  const restrictedWorkspace = isRestrictedWorkspaceUser(user?.email);
 
   const hour = new Date().getHours();
   const greeting =
@@ -436,6 +438,7 @@ export function Dashboard() {
     const term = search.trim().toLowerCase();
 
     return DESTINATIONS.filter((item) => {
+      if (restrictedWorkspace && item.path === '/personal-tracker') return false;
       const matchesFilter =
         filter === 'All' || item.category === filter;
 
@@ -446,7 +449,7 @@ export function Dashboard() {
 
       return matchesFilter && matchesSearch;
     });
-  }, [filter, search]);
+  }, [filter, search, restrictedWorkspace]);
 
   const everydayTools = visibleDestinations.filter(
     (item) => item.category === 'Everyday',
@@ -473,9 +476,14 @@ export function Dashboard() {
 
           <div className="relative flex flex-col justify-between gap-6 sm:flex-row sm:items-center">
             <div className="max-w-2xl">
-              <div className="mb-4 flex items-center gap-2 text-xs font-semibold text-faint">
+              <div className="mb-4 flex flex-wrap items-center gap-2 text-xs font-semibold text-faint">
                 <span className="h-1.5 w-1.5 rounded-full bg-brand-emerald" />
                 Fintelis Workspace
+                {restrictedWorkspace && (
+                  <span className="ml-2 rounded-full border border-brand-emerald/25 bg-brand-emerald/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-brand-emerald">
+                    Admin
+                  </span>
+                )}
               </div>
 
               <p className="text-sm text-subtle">{greeting},</p>
@@ -492,7 +500,7 @@ export function Dashboard() {
             </div>
 
             <Link
-              to="/WorkBoard"
+              to="/workboard"
               className="workspace-primary btn-lg group w-fit shrink-0"
             >
               Explore workspace
@@ -822,7 +830,7 @@ export function Dashboard() {
         )}
 
         {/* PERSONAL WORKSPACE SHORTCUTS */}
-        <section>
+        {!restrictedWorkspace && <section>
           <div className="mb-5">
             <SectionIntro eyebrow="MY WORKSPACE" title="Your work, at a glance.">
               Pick up your follow-ups or review what has happened across the workspace.
@@ -862,7 +870,7 @@ export function Dashboard() {
               </div>
             </Link>
           </div>
-        </section>
+        </section>}
 
         {/* FOOTER */}
         <footer className="flex flex-col justify-between gap-3 border-t border-brand-light/10 pt-5 sm:flex-row sm:items-center">
